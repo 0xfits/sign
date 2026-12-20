@@ -12,9 +12,9 @@
 ## 安装 / 接入
 
 ```bash
-npm i github:0xfits/sign#v0.2.0
+npm i github:0xfits/sign#v0.2.1
 # 或在 package.json 写死 tag：
-"@0xfits/sign": "github:0xfits/sign#v0.2.0"
+"@0xfits/sign": "github:0xfits/sign#v0.2.1"
 ```
 
 git 依赖安装时 npm 会装本包 devDeps 并自动执行 `prepare`（= `npm run build`），
@@ -109,7 +109,7 @@ K 线周期 → 投票周期（`HORIZON_OF`）：`1h↔1h`、`1d↔D`、`1w↔W`
 
 - 包版本 = 策略口径版本。
 - **改策略口径（权重、阈值、风控、出场、统计口径）必须升 version 并在 `CHANGELOG.md` 记录并打 tag**；仅文档/类型/构建脚手架变更可升 patch。
-- 下游按 tag 锁版本：`github:0xfits/sign#v0.2.0`。
+- 下游按 tag 锁版本：`github:0xfits/sign#v0.2.1`。
 
 ## 与 jinli 的分工
 

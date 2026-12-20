@@ -1,3 +1,7 @@
+## 0.2.1
+
+- 产物改为 CommonJS（dist/index.js + index.d.ts），修复 CJS 消费者（Node/Vercel）`ERR_REQUIRE_ESM`；ESM 消费者仍可默认导入（Node/Vite 互操作）。
+
 # Changelog
 
 本项目遵循语义化版本：**改策略口径（权重、阈值、风控、出场、统计口径）必须升 version 并在本文件记录**；仅文档/类型/构建脚手架变更可升 patch。
