@@ -100,6 +100,8 @@ const MECH = {
   breakout_lookback: 0,
   exit_on_flip: true,
   trail_atr_mult: 0,
+  lock_trigger_atr: 0,
+  time_profit_bars: 0,
   tp_atr_mult: 2,
   sl_atr_mult: 1,
   score_threshold: 0.45,
@@ -183,7 +185,7 @@ test('componentReasons：投票不足 / 同向 / 冲突码', () => {
 // 三态：上升 buy / 下降 sell / 震荡 hold
 // ---------------------------------------------------------------------------
 
-test('上升序列 → buy（v2：EMA50>EMA200 且 close>EMA200 + 40 根突破后入场）', () => {
+test('上升序列 → buy（v2+：EMA50>EMA200 且 close>EMA200 + 突破后入场）', () => {
   const candles = ramp(300);
   const out = compute(candles);
   assert.equal(out.summary.signal, 'buy');
@@ -398,21 +400,24 @@ test('空数据 → NO_DATA 占位（不抛异常）', () => {
   assert.equal(out.stats.total_trades, 0);
 });
 
-test('默认参数 = v2 口径（权重/阈值/过滤/风控常量）', () => {
+test('默认参数 = v3（0.4.0 胜率型）口径', () => {
   assert.equal(DEFAULT_PARAMS.use_vote, true);
   assert.equal(DEFAULT_PARAMS.score_threshold, 0.55);
   assert.equal(DEFAULT_PARAMS.vote_min_total, 3);
   assert.equal(DEFAULT_PARAMS.regime_filter, true);
   assert.equal(DEFAULT_PARAMS.regime_fast_ema, 50);
   assert.equal(DEFAULT_PARAMS.regime_slow_ema, 200);
-  assert.equal(DEFAULT_PARAMS.breakout_lookback, 40);
+  assert.equal(DEFAULT_PARAMS.breakout_lookback, 30);
   assert.equal(DEFAULT_PARAMS.hold_bars_limit, 240);
   assert.equal(DEFAULT_PARAMS.entry_cooldown_bars, 3);
   assert.equal(DEFAULT_PARAMS.loss_streak_limit, 3);
   assert.equal(DEFAULT_PARAMS.loss_pause_bars, 10);
   assert.equal(DEFAULT_PARAMS.tp_atr_mult, 5);
-  assert.equal(DEFAULT_PARAMS.sl_atr_mult, 1.25);
-  assert.equal(DEFAULT_PARAMS.trail_atr_mult, 1.75);
+  assert.equal(DEFAULT_PARAMS.sl_atr_mult, 3);
+  assert.equal(DEFAULT_PARAMS.lock_trigger_atr, 1);
+  assert.equal(DEFAULT_PARAMS.lock_atr, 0.5);
+  assert.equal(DEFAULT_PARAMS.time_profit_bars, 36);
+  assert.equal(DEFAULT_PARAMS.trail_atr_mult, 0);
   assert.equal(DEFAULT_PARAMS.exit_on_flip, false);
   assert.deepEqual(DEFAULT_PARAMS.weights, { m0: 0.32, basis: 0.22, trend: 0.18, vote: 0.20, volume: 0.08 });
   assert.deepEqual(DEFAULT_PARAMS.momentum_weights, [0.35, 0.30, 0.20, 0.15]);
@@ -452,10 +457,10 @@ test('趋势过滤：EMA50>EMA200 且 close>EMA200 才放行入场（EMA200 播�
   assert.equal(firstBuy.time, candles[199].t);
 
   const noRegime = compute(candles, { params: { regime_filter: false } });
-  assert.equal(noRegime.markers.find((m) => m.signal === 'buy').time, candles[40].t); // 只剩 40 根突破限制
+  assert.equal(noRegime.markers.find((m) => m.signal === 'buy').time, candles[30].t); // 只剩 30 根突破限制
 });
 
-test('突破过滤：close ≥ 前 40 根最高价才入场；关掉过滤 + 趋势过滤后回到 bar29', () => {
+test('突破过滤：close ≥ 前 30 根最高价才入场；关掉过滤 + 趋势过滤后回到 bar29', () => {
   const candles = ramp(300);
   const bothOff = compute(candles, { params: { regime_filter: false, breakout_lookback: 0 } });
   assert.equal(bothOff.markers.find((m) => m.signal === 'buy').time, candles[29].t);
@@ -474,9 +479,55 @@ test('移动止盈（trail）：冲高回撤 1.75×ATR 平仓，锁定正 R，ma
     candles[i] = { t: candles[i].t, o, h: Math.max(o, c) * 1.0001, l: Math.min(o, c) * 0.9999, c, v: 100 };
     prev = c;
   }
-  const out = compute(candles);
+  const out = compute(candles, { params: { trail_atr_mult: 1.75, lock_trigger_atr: 0 } });
   const trail = out.trades.find((t) => t.exit_reason === 'trail');
   assert.ok(trail, `reasons=${[...new Set(out.trades.map((t) => t.exit_reason))].join(',')}`);
   assert.ok(trail.return_r > 0, `return_r=${trail.return_r}`);
   assert.ok(out.markers.some((m) => m.signal === 'sell' && m.reasons.includes('TRAIL_STOP')));
+});
+
+
+test('锁盈止损（lock-in）：最高收盘 ≥ entry + 1×ATR 后止损抬到 entry + 0.5×ATR（只升不降，出场记 sl）', () => {
+  // 先求 bar199 入场时的 entryAtr：用「不止盈不止损」参数跑同序列，从 position.unrealized_r 反推
+  const base = ramp(300);
+  const entryIdx = 199;
+  const p0 = base[entryIdx].c;
+  const probe = compute(base, {
+    params: { tp_atr_mult: 1e9, sl_atr_mult: 1e9, lock_trigger_atr: 0, trail_atr_mult: 0, time_profit_bars: 0, hold_bars_limit: 1e9 },
+  });
+  assert.ok(probe.position, 'probe 应仍持仓');
+  const lastClose = base[base.length - 1].c;
+  const atrEntry = (lastClose - p0) / probe.position.unrealized_r;
+
+  // bar 200：收盘冲到 p0 + 1.5×ATR（触发锁盈）→ bar 201：回落到 p0 + 0.4×ATR（低于锁盈止损 p0+0.5×ATR）
+  const cs = base.map((x) => ({ ...x }));
+  cs[200] = { ...cs[200], o: p0, h: p0 + 1.6 * atrEntry, l: p0, c: p0 + 1.5 * atrEntry, v: 100 };
+  cs[201] = { ...cs[201], o: p0 + 1.5 * atrEntry, h: p0 + 1.5 * atrEntry, l: p0 + 0.3 * atrEntry, c: p0 + 0.4 * atrEntry, v: 100 };
+  const out = compute(cs);
+  const tr = out.trades[0];
+  assert.ok(tr, 'should have a trade');
+  assert.equal(tr.entry_time, cs[entryIdx].t);
+  assert.equal(tr.exit_reason, 'sl');
+  assert.ok(Math.abs(tr.return_r - 0.5) < 0.1, `return_r=${tr.return_r}（≈+0.5R 锁盈位）`);
+  assert.ok(tr.return_r > 0, '锁盈出场应为正 R');
+  assert.ok(out.markers.some((m) => m.signal === 'sell' && m.reasons.includes('STOP_LOSS')));
+});
+
+test('时间获利（profit_time）：持有满 36 根且收盘 > 入场价 → 收盘平仓，理由码 PROFIT_TIME_EXIT', () => {
+  // 入场后缓慢上行（+0.05%/bar，不触及 tp/sl/锁盈位）→ 第 36 根触发 profit_time
+  const cs = ramp(300).map((x) => ({ ...x }));
+  const entryIdx = 199;
+  const p0 = cs[entryIdx].c;
+  for (let i = entryIdx + 1; i < entryIdx + 60; i++) {
+    const prev = cs[i - 1].c;
+    const c = i <= entryIdx + 36 ? p0 * (1 + 0.0002 * (i - entryIdx)) : prev;
+    cs[i] = { ...cs[i], o: prev, h: Math.max(prev, c) * 1.00005, l: Math.min(prev, c) * 0.99995, c, v: 100 };
+  }
+  const out = compute(cs, { params: { tp_atr_mult: 99, sl_atr_mult: 99, lock_trigger_atr: 0, trail_atr_mult: 0 } });
+  const tr = out.trades[0];
+  assert.ok(tr);
+  assert.equal(tr.exit_reason, 'profit_time');
+  assert.equal(tr.exit_time, cs[entryIdx + 36].t);
+  assert.ok(tr.return_r > 0);
+  assert.ok(out.markers.some((m) => m.signal === 'sell' && m.reasons.includes('PROFIT_TIME_EXIT')));
 });

@@ -4,7 +4,7 @@
  * 纯函数、零运行时依赖、无 IO（不读文件、不发网络、不碰 DB）：输入已收盘 K 线 /
  * 期货收盘 / 投票聚合 → 输出信号、marker、成交明细、统计与逐 bar 快照。
  *
- * 口径（v2 = 0.3.0 定稿，实现必须与之一致）：
+ * 口径（v3 = 0.4.0 胜率型 61.8%，实现必须与之一致；v2 = 0.3.0 已封存于 tag v0.3.0）：
  *   · 逐根**已收盘** K 线计算五个分量：m0 多窗口动量投票 / basis 期货基差 z / trend EMA+ATR /
  *     volume 量能偏离 / vote 社区投票净方向；score = 加权和（vote 不可用 — use_vote=false 或
  *     样本不足 — 时 0.20 权重按比例分给其余四项 → 0.40/0.275/0.225/0.10），clamp[-1,1]；
@@ -14,9 +14,11 @@
  *   · 入场过滤（只做多）：趋势过滤 close > EMA200 且 EMA50 > EMA200（regime_filter）；
  *     突破过滤 close ≥ 前 40 根最高价（breakout_lookback，不含当前 bar）；
  *     同向去重（持仓中不重复画 buy）；
- *   · 出场（按序判定，命中即平）：止盈 +5×ATR14 → 止损 −1.25×ATR14 →
- *     移动止盈（持仓期最高收盘 − 当前收盘 ≥ 1.75×ATR_entry）→ 持有 240 根超时；
- *     flip 出场默认关闭（exit_on_flip=false）；连亏 3 笔暂停 10 根、每次平仓冷却 3 根；
+ *   · 出场（按序判定，命中即平）：止盈 +5×ATR14 → 锁盈止损（止损价 = entry − 3×ATR14，
+ *     持仓期最高收盘 ≥ entry + 1×ATR14 后抬到 entry + 0.5×ATR14，只升不降）→
+ *     移动止盈（默认关闭 trail_atr_mult=0）→ 时间获利（持有 ≥ 36 根且收盘 > 入场价 → 平）→
+ *     反向 sell（默认关闭 exit_on_flip=false）→ 持有 240 根超时；
+ *     连亏 3 笔暂停 10 根、每次平仓冷却 3 根；
  *     被拦候选计入 stats.blocked（shadowCount）。
  *   · 单位口径：所有 R 类统计（return_r / avg_win_unit / avg_loss_unit / net_return_unit /
  *     max_drawdown_unit / profit_factor 分子分母）统一为 **R 单位** —— 1R = 入场时 1×ATR14
@@ -74,7 +76,7 @@ export interface Params {
   regime_fast_ema: number;
   /** 趋势过滤慢线 EMA 周期（200） */
   regime_slow_ema: number;
-  /** 突破过滤：close ≥ 前 N 根最高价才允许入场（40；0=关闭） */
+  /** 突破过滤：close ≥ 前 N 根最高价才允许入场（30；0=关闭） */
   breakout_lookback: number;
   /** 持有上限：N 根 K 线超时平仓（240） */
   hold_bars_limit: number;
@@ -86,9 +88,15 @@ export interface Params {
   loss_pause_bars: number;
   /** 止盈 = 入场价 + tp_atr_mult × ATR14（5） */
   tp_atr_mult: number;
-  /** 止损 = 入场价 − sl_atr_mult × ATR14（1.25） */
+  /** 止损 = 入场价 − sl_atr_mult × ATR14（3） */
   sl_atr_mult: number;
-  /** 移动止盈：持仓期最高收盘 − 当前收盘 ≥ trail_atr_mult × ATR14(入场) 即平（1.75；0=关闭） */
+  /** 锁盈触发：持仓期最高收盘 ≥ 入场价 + lock_trigger_atr × ATR14 → 抬止损（1；0=关闭） */
+  lock_trigger_atr: number;
+  /** 锁盈水平：触发后止损抬到 入场价 + lock_atr × ATR14（只升不降；0.5） */
+  lock_atr: number;
+  /** 时间获利：持有 ≥ time_profit_bars 根且收盘 > 入场价 → 收盘平仓（36；0=关闭） */
+  time_profit_bars: number;
+  /** 移动止盈：持仓期最高收盘 − 当前收盘 ≥ trail_atr_mult × ATR14(入场) 即平（0=关闭；0.3.0 时为 1.75） */
   trail_atr_mult: number;
   /** 反向 sell 信号是否平仓（flip 出场；false=不平，由 tp/sl/trail/timeout 出场） */
   exit_on_flip: boolean;
@@ -121,14 +129,17 @@ export const DEFAULT_PARAMS: Params = {
   regime_filter: true,
   regime_fast_ema: 50,
   regime_slow_ema: 200,
-  breakout_lookback: 40,
+  breakout_lookback: 30,
   hold_bars_limit: 240,
   entry_cooldown_bars: 3,
   loss_streak_limit: 3,
   loss_pause_bars: 10,
   tp_atr_mult: 5,
-  sl_atr_mult: 1.25,
-  trail_atr_mult: 1.75,
+  sl_atr_mult: 3,
+  lock_trigger_atr: 1,
+  lock_atr: 0.5,
+  time_profit_bars: 36,
+  trail_atr_mult: 0,
   exit_on_flip: false,
   atr_period: 14,
   momentum_min_bar: 12,
@@ -166,7 +177,7 @@ export interface Marker {
   components: Components;
 }
 
-export type ExitReason = 'tp' | 'sl' | 'trail' | 'flip' | 'timeout';
+export type ExitReason = 'tp' | 'sl' | 'trail' | 'profit_time' | 'flip' | 'timeout';
 export interface TradeDetail {
   entry_time: number;
   exit_time: number;
@@ -538,6 +549,7 @@ const EXIT_REASON_CODE: Record<ExitReason, string> = {
   tp: 'TAKE_PROFIT',
   sl: 'STOP_LOSS',
   trail: 'TRAIL_STOP',
+  profit_time: 'PROFIT_TIME_EXIT',
   flip: 'REVERSAL_SIGNAL',
   timeout: 'TIMEOUT_EXIT',
 };
@@ -569,7 +581,7 @@ interface InternalPos {
   entryScore: number;
   /** 持仓期最高收盘（移动止盈基准） */
   bestClose: number;
-  /** 固定止损价 = entry − sl_atr_mult × ATR_entry */
+  /** 止损价 = entry − sl_atr_mult × ATR_entry；锁盈触发后抬到 entry + lock_atr × ATR_entry（只升不降） */
   stopPrice: number;
 }
 
@@ -687,13 +699,20 @@ export const computeJinliSignal = (
     const price = bar.c;
     const compsI = comps[i];
 
-    // ---- ②a 持仓出场（tp → sl → flip → timeout 依序判定，命中即平）----
+    // ---- ②a 持仓出场（tp → sl(含锁盈) → trail → profit_time → flip → timeout，命中即平）----
     if (position) {
       if (price > position.bestClose) position.bestClose = price;
+      // 锁盈：涨幅达标后把止损抬到 entry + lock_atr × ATR（只升不降，出场仍记 'sl'）
+      if (p.lock_trigger_atr > 0 && p.lock_atr > 0
+        && position.bestClose >= position.entryPrice + p.lock_trigger_atr * position.entryAtr) {
+        const locked = position.entryPrice + p.lock_atr * position.entryAtr;
+        if (locked > position.stopPrice) position.stopPrice = locked;
+      }
       let exitReason: ExitReason | null = null;
       if (price >= position.entryPrice + p.tp_atr_mult * position.entryAtr) exitReason = 'tp';
       else if (price <= position.stopPrice) exitReason = 'sl';
       else if (p.trail_atr_mult > 0 && position.bestClose - price >= p.trail_atr_mult * position.entryAtr) exitReason = 'trail';
+      else if (p.time_profit_bars > 0 && i - position.entryIndex >= p.time_profit_bars && price > position.entryPrice) exitReason = 'profit_time';
       else if (p.exit_on_flip && signals[i] === 'sell') exitReason = 'flip';
       else if (i - position.entryIndex >= p.hold_bars_limit) exitReason = 'timeout';
 

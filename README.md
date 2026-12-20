@@ -7,14 +7,14 @@
 - 本库**只做策略计算**：输入 K 线 / 期货收盘 / 投票聚合 → 输出信号、标记、成交与统计。
 - 纯函数：不读文件、不发网络、不碰数据库、不依赖运行时第三方包（devDeps 仅 typescript / @types/node）。
 - 同输入必同输出，可直接 `node --test` 单测、可被 Node ESM 与 Vite/esbuild 同时 import（dist 同时提供 `dist/index.js` + `dist/index.d.ts`）。
-- 策略口径 **v2（0.3.0 封存）**，实现已落库（`src/index.ts` 纯函数）；`use_vote` 开关切换 native（四因子，无社区投票）与 full（五因子）。jinli 后端通过依赖导入使用本库。策略口径变更流程见下文「版本与变更规则」。
+- 策略口径 **v3（0.4.0 胜率型：回测胜率 61.8%）**，实现已落库（`src/index.ts` 纯函数）；`use_vote` 开关切换 native（四因子，无社区投票）与 full（五因子）。v2（0.3.0，盈亏比型，胜率 42%）已封存于 tag `v0.3.0`。jinli 后端通过依赖导入使用本库。策略口径变更流程见下文「版本与变更规则」。
 
 ## 安装 / 接入
 
 ```bash
-npm i github:0xfits/sign#v0.3.0
+npm i github:0xfits/sign#v0.4.0
 # 或在 package.json 写死 tag：
-"@0xfits/sign": "github:0xfits/sign#v0.3.0"
+"@0xfits/sign": "github:0xfits/sign#v0.4.0"
 ```
 
 git 依赖安装时 npm 会装本包 devDeps 并自动执行 `prepare`（= `npm run build`），
@@ -24,7 +24,7 @@ git 依赖安装时 npm 会装本包 devDeps 并自动执行 `prepare`（= `npm 
 import { computeJinliSignal, DEFAULT_PARAMS, periodBounds, periodKey } from '@0xfits/sign';
 ```
 
-## 输入 / 输出契约（v0.3.0 真实导出）
+## 输入 / 输出契约（v0.4.0 真实导出）
 
 主入口：`computeJinliSignal(input: ComputeInput, params?: Partial<Params>): ComputeOutput`
 （第二参数为参数覆盖，与 `DEFAULT_PARAMS` 合并；多数调用方只传第一参）。
@@ -72,7 +72,7 @@ K 线周期 → 投票周期（`HORIZON_OF`）：`1h↔1h`、`1d↔D`、`1w↔W`
   `componentReasons(c, score, params?)`、`periodKey(horizon, timeMs)`、`periodBounds(horizon, timeMs)`、
   `round4(v)`、`round6(v)`
 
-## v2 口径（0.3.0 完整）
+## v3 口径（0.4.0 完整；v2/0.3.0 的差异见 CHANGELOG）
 
 逐根**已收盘** K 线计算五个分量，`score = 加权和`，`clamp[-1,1]`。
 
@@ -99,8 +99,14 @@ K 线周期 → 投票周期（`HORIZON_OF`）：`1h↔1h`、`1d↔D`、`1w↔W`
 - **只做多**：`buy` 入场，`sell` 不再作为出场（`exit_on_flip=false`）；持仓中同向 `buy` 去重（计入 `stats.blocked`）。
 - **入场过滤**（`v2` 新增，全部在 `score ≥ 0.55` 的 buy 候选上再判）：
   - **趋势过滤** `regime_filter`：`close > EMA200` 且 `EMA50 > EMA200`（EMA 用 SMA 播种、α=2/(n+1)）；EMA 未播种 → 拦下（`REGIME_FILTER`）。
-  - **突破过滤** `breakout_lookback=40`：`close ≥ max(high[i−40 .. i−1])`（不含当前 bar）；0=关闭（`NO_BREAKOUT`）。
-- **出场优先级**（每根按序判定，命中即平）：`tp`（`≥ entry + 5×ATR14`）→ `sl`（`≤ entry − 1.25×ATR14`）→ `trail`（持仓期最高收盘 − 当前收盘 `≥ 1.75×ATR_entry`）→ `timeout`（持有满 240 根）；`exit_on_flip=true` 时才在 `trail` 之后判 `flip`（sell 信号）。
+  - **突破过滤** `breakout_lookback=30`：`close ≥ max(high[i−30 .. i−1])`（不含当前 bar）；0=关闭（`NO_BREAKOUT`）。
+- **出场优先级**（每根按序判定，命中即平）：
+  1. `tp`：`≥ entry + 5×ATR14`；
+  2. `sl`：`≤ stopPrice`；`stopPrice` 初始 `entry − 3×ATR14`，**锁盈**：持仓期最高收盘 `≥ entry + 1×ATR14` 后抬到 `entry + 0.5×ATR14`（`lock_trigger_atr=1 / lock_atr=0.5`，只升不降，出场仍记 `sl`）；
+  3. `trail`：持仓期最高收盘 − 当前收盘 `≥ trail_atr_mult×ATR_entry`（默认 `trail_atr_mult=0` 关闭）；
+  4. `profit_time`：持有 `≥ 36` 根且 `close > entry` → 收盘平仓（`time_profit_bars=36`，理由码 `PROFIT_TIME_EXIT`）；
+  5. `flip`：仅 `exit_on_flip=true` 时（sell 信号）；
+  6. `timeout`：持有满 240 根。
 - **冷却**：每次平仓后 3 根 K 线不出新 `buy`；**连亏**：连亏 3 笔 → 暂停 10 根不出新 `buy`（暂停即为惩罚，计数清零；连亏只被「赢」打断）。
 - **被拦候选**（同向去重 / 连亏暂停 / 冷却 / 趋势过滤 / 突破过滤 / ATR 预热）计入 `stats.blocked`（shadowCount）。
 - **R 单位口径**：所有 R 类统计统一为 **R 单位** —— `1R = 入场时 1×ATR14 的价格风险`（与止损距离一致），`return_r = (exit − entry)/ATR_entry`，不用百分比收益，避免不同品种/周期不可比。
@@ -108,13 +114,13 @@ K 线周期 → 投票周期（`HORIZON_OF`）：`1h↔1h`、`1d↔D`、`1w↔W`
 
 ### reason 码
 
-`M0_DIRECTION` / `BASIS_Z` / `TREND` / `VOLUME` / `VOTE_DISABLED` / `VOTE_INSUFFICIENT` / `VOTE_AGREE` / `VOTE_CONFLICT` / `SCORE_BELOW_THRESHOLD`；出场 marker 前缀 `TAKE_PROFIT` / `STOP_LOSS` / `TRAIL_STOP` / `REVERSAL_SIGNAL` / `TIMEOUT_EXIT`；无已收盘数据 → `NO_DATA`。
+`M0_DIRECTION` / `BASIS_Z` / `TREND` / `VOLUME` / `VOTE_DISABLED` / `VOTE_INSUFFICIENT` / `VOTE_AGREE` / `VOTE_CONFLICT` / `SCORE_BELOW_THRESHOLD`；出场 marker 前缀 `TAKE_PROFIT` / `STOP_LOSS` / `TRAIL_STOP` / `PROFIT_TIME_EXIT` / `REVERSAL_SIGNAL` / `TIMEOUT_EXIT`；无已收盘数据 → `NO_DATA`。
 
 ## 版本与变更规则
 
 - 包版本 = 策略口径版本。
 - **改策略口径（权重、阈值、风控、出场、统计口径）必须升 version 并在 `CHANGELOG.md` 记录并打 tag**；仅文档/类型/构建脚手架变更可升 patch。
-- 下游按 tag 锁版本：`github:0xfits/sign#v0.3.0`。
+- 下游按 tag 锁版本：`github:0xfits/sign#v0.4.0`（v0.3.0 保留为盈亏比型封存版）。
 
 ## 离线回测
 
@@ -148,4 +154,7 @@ npm run build   # tsc -p tsconfig.json → dist/（index.js + index.d.ts）
 npm test        # node --test test/*.test.mjs（strategy 24 用例 + smoke 3 用例）
 ```
 
-当前状态：v0.3.0 —— 策略 v2 口径（native/full 开关 + 趋势/突破过滤 + 移动止盈）已落库，27 个单测全绿，离线回测脚本 `scripts/backtest.mjs` 入库。
+当前状态：v0.4.0 —— 策略 v3 口径（胜率型：锁盈止损 + 时间获利出场），29 个单测全绿。
+
+**v3 回测（BTCUSDT 1h 2022-01..2026-11，native 无投票）**：259 笔，胜率 **61.78%**（BE 48.14%，+13.64pp），期望 0.7355R，PF 1.74，net/maxDD 9.10 → 五门槛全过；full（伪投票）263 笔，胜率 61.98%，PF 1.67，recov 8.44 → 全过。ETHUSDT：native 255 笔，胜率 62.35%，PF 1.66，recov 7.16 → 全过。
+（胜率来自锁盈止损把一部分原本的亏损单变成 +0.5R 小赢 + 36 根时间获利出场；分段表现见 CHANGELOG 0.4.0 的 IS/OOS 表）
