@@ -1,0 +1,28 @@
+{
+  "name": "@0xfits/sign",
+  "version": "0.1.0",
+  "description": "锦鲤信号 Jinli Signal 策略公共库 —— 纯函数、零运行时依赖、无 IO",
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

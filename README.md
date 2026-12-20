@@ -1,0 +1,120 @@
+# @0xfits/sign
+
+**锦鲤信号 Jinli Signal 策略公共库** —— 纯函数、零运行时依赖、无 IO。
+
+## 库定位
+
+- 本库**只做策略计算**：输入 K 线 / 期货收盘 / 投票聚合 → 输出信号、标记、成交与统计。
+- 纯函数：不读文件、不发网络、不碰数据库、不依赖运行时第三方包（devDeps 仅 typescript / @types/node）。
+- 同输入必同输出，可直接 `node --test` 单测、可被 Node ESM 与 Vite/esbuild 同时 import（dist 同时提供 `dist/index.js` + `dist/index.d.ts`）。
+- 策略口径以 jinli `backend-ts/src/v2/sign-signal.ts`（Kevin 2026-12-20 v1 定稿）为准，由后续对话搬运/修缮到本仓（**只改 `src/` 与 `test/`，升 version、打 tag**）。
+
+## 安装 / 接入
+
+```bash
+npm i github:0xfits/sign#<tag>
+# 或在 package.json 写死 tag：
+"@0xfits/sign": "github:0xfits/sign#v0.1.0"
+```
+
+```ts
+import { computeJinliSignal, DEFAULT_JINLI_PARAMS } from '@0xfits/sign';
+```
+
+## 输入 / 输出契约
+
+### 输入 `ComputeInput`
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `candles` | `Candle[]` | 已收盘 K 线，升序；`Candle = { t, o, h, l, c, v }`，`t` 为 bar open 时间戳（ms） |
+| `futures?` | `FuturesPoint[]` | Binance futures 收盘，同 interval、`t` 与 spot 对齐；`FuturesPoint = { t, c }`；缺省 → basis 分量为 0 |
+| `votes?` | `Partial<Record<Horizon, VoteAgg \| null>>` | 各投票周期聚合；`VoteAgg = { period_key, bull, bear, total }`；缺省或样本不足 → vote 分量为 0 并重分配权重 |
+| `horizon?` | `Horizon` | `'1h' \| 'D' \| 'W' \| 'M'`（K 线 interval ↔ 投票周期：1h↔1h、1d↔D、1w↔W、1M↔M） |
+| `params?` | `Partial<JinliParams>` | 参数覆盖，与 `DEFAULT_JINLI_PARAMS` 合并 |
+
+`period_key` 全部按 **UTC** 对齐：`1h='YYYY-MM-DDTHH'`、`D='YYYY-MM-DD'`、`W=ISO 周 'YYYY-Www'`（周一为周首）、`M='YYYY-MM'`；周期结束 = 下一个边界（1h=整点、D=UTC 零点、W=下周一、M=下月 1 日）。
+
+### 输出 `JinliResult`
+
+```ts
+{
+  version: string;                 // 口径版本号，与包 version 对齐
+  params: JinliParams;             // 合并后的实际参数
+  summary: {
+    signal: 'buy' | 'sell' | 'hold';
+    direction: 'long' | 'short' | 'neutral';
+    score: number;                 // [-1, 1]
+    confidence: number;            // clamp(0.5 + 0.5×|score|, 0.5, 0.99)
+    components: { m0, basis, trend, volume, vote, vote_total };
+    vote: { bull, bear, total, net };
+    reasons: string[];
+    bar_time: number;              // 最后一根已收盘 bar open（ms）
+    as_of: string;                 // ISO 计算时刻
+  };
+  markers: [{ time, signal, price, score, reasons, components }];   // buy/sell 画点
+  trades: [{ entry_time, exit_time, entry_price, exit_price,
+             result: 'win'|'loss'|'flat', return_r, exit_reason: 'tp'|'sl'|'flip'|'timeout' }];
+  stats: { total_trades, wins, losses, win_rate, profit_factor,
+           avg_win_unit, avg_loss_unit, net_return_unit, max_drawdown_unit,
+           max_loss_streak, open_position, blocked };
+}
+```
+
+## v1 口径（完整）
+
+逐根**已收盘** K 线计算五个分量，`score = 加权和`，`clamp[-1,1]`。
+
+### 五因子与归一化
+
+| 分量 | 计算 | 归一化 / 取值 |
+| --- | --- | --- |
+| **m0 多窗口动量投票** | `r_k = close[i]/close[i−k] − 1`，`k = 1,3,6,12`，`\|r\| < 0.0003` 记 0；窗口权重 `0.35/0.30/0.20/0.15` 得 `weighted` | 符号计数 ≥3 同号取该符号，否则取 `weighted` 符号；全 0 或 `\|weighted\| < 0.25` → 0；历史不足 12 根 → 0；输出 ∈ {−1, 0, +1} |
+| **basis 期货基差 z** | `b = (futClose − spotClose)/spotClose`；按 UTC+8 时段取平滑窗口：**Asia 08–16 → 45 分钟、Europe 16–21 → 40 分钟、Americas 其余 → 40 分钟**，`win = max(5, round(分钟×60/interval秒))`；`z = (b − SMA(b,win)) / STDEV(b,win)`（总体标准差，除以 n） | `basisScore = −clamp(z/2.2, −1, 1)`，**符号约定：期货溢价高（basis 高）= 多头拥挤 → 偏空；现货强于期货 → 偏多**。std ≤ 1e-12 或样本不足 → 0 |
+| **trend EMA+ATR** | `tanh((EMA12 − EMA26) / (0.5×ATR14))`，再叠加 EMA12 斜率符号 ×0.5（`(ema12 − ema12[3]) > 0 ? +1 : −1` × 0.5） | `clamp[-1, 1]`；数据不足（< 30 根）或指标缺失 → 0。EMA 用 period 期 SMA 播种、α=2/(n+1)；ATR 用 Wilder 平滑 |
+| **volume 量能偏离** | `clamp((vol[i]/SMA(vol,20) − 1) × 2, −1, 1)` × K 线方向（`close ≥ open ? +1 : −1`） | 不足 20 根或 SMA ≤ 0 → 0 |
+| **vote 社区投票净方向** | `vote = clamp((bull − bear)/total, −1, 1)`，取该 bar 所属周期桶的聚合 | `total < 3`（最小投票样本）→ 0，且 0.20 权重按比例分给其余四项（÷0.80 归一化 → m0 .40 / basis .275 / trend .225 / volume .10） |
+
+**权重（vote 可用）**：m0 `0.32` / basis `0.22` / trend `0.18` / vote `0.20` / volume `0.08`；vote 不可用时按上行归一化。
+
+**confidence** = `clamp(0.5 + 0.5×|score|, 0.5, 0.99)`。
+
+**信号阈值**：`score ≥ +0.45 → buy`；`≤ −0.45 → sell`；否则 `hold`。
+
+### 风控 / 出场 / 统计
+
+- **只做多**：`buy` 入场，`sell` 只作为出场/反向标记；持仓中同向 `buy` 去重（计入 `stats.blocked`）。
+- **出场优先级**（每根按序判定，命中即平）：`tp`（`≥ entry + 2×ATR14`）→ `sl`（`≤ entry − 1×ATR14`）→ `flip`（出现 sell 信号）→ `timeout`（持有满 240 根）。
+- **冷却**：每次平仓后 3 根 K 线不出新 `buy`；**连亏**：连亏 3 笔 → 暂停 10 根不出新 `buy`（暂停即为惩罚，计数清零；连亏只被「赢」打断）。
+- **被拦候选**（同向去重 / 连亏暂停 / 冷却 / ATR 预热）计入 `stats.blocked`（shadowCount）。
+- **R 单位口径**：所有 R 类统计统一为 **R 单位** —— `1R = 入场时 1×ATR14 的价格风险`（与止损距离一致），`return_r = (exit − entry)/ATR_entry`，不用百分比收益，避免不同品种/周期不可比。
+- **统计**：`win_rate = wins/total_trades`；`profit_factor = Σwin_R / Σ|loss_R|`（无亏损封顶 `999.9999`，避免 `Infinity` 不可序列化）；`avg_win_unit = Σwin_R/wins`、`avg_loss_unit = Σloss_R/losses`（负数）；`net_return_unit = Σreturn_r`；`max_drawdown_unit` = 累计 R 曲线的峰谷差；`max_loss_streak` 为最大连亏笔数。
+
+### reason 码
+
+`M0_DIRECTION` / `BASIS_Z` / `TREND` / `VOLUME` / `VOTE_INSUFFICIENT` / `VOTE_AGREE` / `VOTE_CONFLICT` / `SCORE_BELOW_THRESHOLD`；出场 marker 前缀 `TAKE_PROFIT` / `STOP_LOSS` / `REVERSAL_SIGNAL` / `TIMEOUT_EXIT`；无已收盘数据 → `NO_DATA`。
+
+## 版本与变更规则
+
+- 包版本 = 口径版本（`JinliResult.version` 对齐）。
+- **改策略口径（权重、阈值、风控、出场、统计口径）必须升 version 并在 `CHANGELOG.md` 记录**；仅文档/类型/构建脚手架变更可升 patch。
+- 下游按 tag 锁版本：`github:0xfits/sign#v0.1.0`。
+
+## 与 jinli 的分工
+
+| 归属 | 职责 |
+| --- | --- |
+| **jinli（锦鲤站）** | 投票表 / 投票 agg 写入与查询、投票冷却（**1h→1h、D→1h、W→1D、M→1W**，桶内改向 429 `E_SIGN_VOTE_COOLDOWN`）、Binance 代理、`/sign` 前端渲染、投票数据提供 |
+| **本库（@0xfits/sign）** | 只管策略：K 线/期货/投票 → 信号、marker、成交、统计 |
+
+jinli 通过 `npm i github:0xfits/sign#<tag>` 引入本库（或 Vite/esbuild 直接打包 dist）。后续对话继续在本仓修缮策略：**只改 `src/` 与 `test/`，升版本、打 tag**。
+
+## 开发
+
+```bash
+npm install
+npm run build   # tsc -p tsconfig.json → dist/（index.js + index.d.ts）
+npm test        # node --test test/*.test.mjs
+```
+
+当前状态：类型与参数契约已落库，`computeJinliSignal()` 为抛 `not implemented` 的骨架；策略主体待从 jinli `backend-ts/src/v2/sign-signal.ts` 搬运（见 `CHANGELOG.md` 0.1.0 条）。
