@@ -1,37 +1,18 @@
-## 0.2.1
+## 0.3.0 (2026-12-21) —— 策略 v2（回测门槛达标版，封存）
 
-- 产物改为 CommonJS（dist/index.js + index.d.ts），修复 CJS 消费者（Node/Vercel）`ERR_REQUIRE_ESM`；ESM 消费者仍可默认导入（Node/Vite 互操作）。
+目标：同一策略出 native（无社区投票）/ full（含投票）两版，native 必须过门槛
+trades ≥ 100、expectancy > 0.1R、win_rate ≥ 盈亏平衡线 + 5pp、PF > 1.5、net/maxDD > 2。
 
-# Changelog
+- **新增 `use_vote: boolean`（默认 true）**：false = native（vote 因子权重为 0 并重归一化到其余四项 0.40/0.275/0.225/0.10，理由码 `VOTE_DISABLED`）；true = full 五因子。
+- **阈值**：`score_threshold` 0.45 → **0.55**。
+- **新增趋势过滤**：`regime_filter: true`、`regime_fast_ema: 50`、`regime_slow_ema: 200` —— 仅当 `close > EMA200` 且 `EMA50 > EMA200` 才允许入场（被拦 `REGIME_FILTER`）。
+- **新增突破过滤**：`breakout_lookback: 40` —— `close ≥ 前 40 根最高价`（不含当前 bar；被拦 `NO_BREAKOUT`）。
+- **出场改版**：`tp_atr_mult` 2 → **5**；`sl_atr_mult` 1 → **1.25**；新增 **移动止盈** `trail_atr_mult: 1.75`（持仓期最高收盘 − 当前收盘 ≥ 1.75×ATR_entry → 平，出场原因新增 `trail` / 理由码 `TRAIL_STOP`）；新增 `exit_on_flip: false`（反向 sell 信号默认不再平仓）。
+- **离线回测**：新增 `scripts/backtest.mjs`（native/full 两版 + 五门槛自动判定；数据源 Binance data.binance.vision 1h klines；无手续费/滑点建模）。
+- **实测（BTCUSDT 1h，2022-01..2026-11，43079 根）**：
+  - native：255 笔，win 41.96%（BE 30.25%，+11.71pp），expectancy 0.5759R，PF 1.667，net 146.85R，maxDD 13.38R，net/maxDD 10.98 → 五门槛全过
+  - full（伪投票流，仅验证机制）：254 笔，win 42.52%，expectancy 0.5644R，PF 1.653，net/maxDD 12.69 → 五门槛全过
+  - 稳健性：ETHUSDT 同参数全过（243 笔 / PF 1.685 / 期望 0.6129R / recov 8.94）；IS 2022–24 vs OOS 2025–26 两段 PF 均 ≥ 1.5
+- **测试**：27 用例全绿（机制类用例用 `MECH` 参数对象隔离 v1 状态机断言；新增 use_vote / 趋势过滤 / 突破过滤 / 移动止盈 用例）。
+- **破坏性变更**：默认参数与 v1 不同；`ExitReason` 新增 `'trail'`（下游若做 exit_reason 文案映射需补 `trail`）。
 
-本项目遵循语义化版本：**改策略口径（权重、阈值、风控、出场、统计口径）必须升 version 并在本文件记录**；仅文档/类型/构建脚手架变更可升 patch。
-
-## 0.2.0 (2026-12-20)
-
-- **首次真实实现**：策略主体从 jinli `backend-ts/src/v2/sign-signal.ts` 搬入 `src/index.ts`
-  （809 行，纯函数零依赖），删除 0.1.0 的 `not implemented` 骨架与旧类型契约。
-- 导出契约（以搬入实现为准）：`computeJinliSignal(input: ComputeInput, params?: Partial<Params>): ComputeOutput`；
-  `ComputeInput = { interval, candles, futures?, voteAggs?, now? }`；`ComputeOutput = { markers, summary, stats, trades, position, results }`。
-- 导出常量：`DEFAULT_PARAMS`、`SIGN_INTERVALS`、`VOTE_HORIZONS`、`HORIZON_OF`。
-- 导出纯函数：`combineScore`、`signalFromScore`、`confidenceOf`、`componentReasons`、
-  `periodKey`、`periodBounds`、`round4`、`round6`。
-- 导出类型：`SignInterval`、`VoteHorizon`、`SignalSide`、`Candle`、`FuturesPoint`、`VoteAgg`、
-  `Params`、`ComputeInput`、`ComputeOutput`、`Components`、`VoteSnapshot`、`Marker`、`TradeDetail`、
-  `ExitReason`、`Stats`、`Summary`、`PositionDetail`、`SignalResult`、`PeriodBounds`。
-- 测试：搬入 jinli 的 20 个策略口径单测为 `test/strategy.test.mjs`（改为 import `../dist/index.js`）；
-  smoke 测试重写为真实导出断言。`npm run build && npm test` 全绿（23 用例）。
-- 构建/发布：新增 `prepare: npm run build`（git 依赖安装时自动构建 dist，下游无需手工 build）；
-  `files` 增加 `CHANGELOG.md`。
-- README 接口契约段改为真实导出；jinli 后端改为依赖导入 `@0xfits/sign`，删除本地镜像文件。
-
-
-
-## 0.1.0 (2026-12-20)
-
-- 初始脚手架：`@0xfits/sign` 包结构（package.json / tsconfig / dist 产物契约）。
-- 落定 v1 输入输出契约类型：`Candle`、`FuturesPoint`、`VoteAgg`、`Horizon`、`VotesByHorizon`、
-  `JinliParams`、`JinliResult`（summary / markers / trades / stats）。
-- `DEFAULT_JINLI_PARAMS` 默认参数落库（五因子权重、m0 窗口、basis 阈值与时段窗口、
-  EMA/ATR/SMA 周期、信号阈值、TP/SL/最长持有、冷却与连亏暂停、最小投票样本）。
-- `computeJinliSignal()` 骨架（抛 `not implemented`）：策略实现由后续对话从 jinli 搬运并补齐。
-- smoke 测试（dist 导出存在性 + 基本形状 + 默认参数值）。

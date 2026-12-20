@@ -1,6 +1,6 @@
 {
   "name": "@0xfits/sign",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "锦鲤信号 Jinli Signal 策略公共库 —— 纯函数、零运行时依赖、无 IO",
   "private": false,
   "license": "MIT",

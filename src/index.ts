@@ -1,17 +1,22 @@
 /**
- * @0xfits/sign —— 锦鲤信号 Jinli Signal 策略 v1 公共库
+ * @0xfits/sign —— 锦鲤信号 Jinli Signal 策略 v2 公共库
  *
  * 纯函数、零运行时依赖、无 IO（不读文件、不发网络、不碰 DB）：输入已收盘 K 线 /
  * 期货收盘 / 投票聚合 → 输出信号、marker、成交明细、统计与逐 bar 快照。
  *
- * 口径（v1 定稿，实现必须与之一致）：
+ * 口径（v2 = 0.3.0 定稿，实现必须与之一致）：
  *   · 逐根**已收盘** K 线计算五个分量：m0 多窗口动量投票 / basis 期货基差 z / trend EMA+ATR /
- *     volume 量能偏离 / vote 社区投票净方向；score = 加权和（vote 样本不足时 0.20 权重按比例
- *     分给其余四项 → 0.40/0.275/0.225/0.10），clamp[-1,1]；
+ *     volume 量能偏离 / vote 社区投票净方向；score = 加权和（vote 不可用 — use_vote=false 或
+ *     样本不足 — 时 0.20 权重按比例分给其余四项 → 0.40/0.275/0.225/0.10），clamp[-1,1]；
+ *     use_vote=true 为 full 五因子，use_vote=false 为 native 四因子（去掉社区投票）；
  *   · confidence = clamp(0.5 + 0.5×|score|, 0.5, 0.99)；
- *   · 信号：score ≥ +0.45 → buy；≤ −0.45 → sell；否则 hold；
- *   · 风控（同时是可回测策略）：同向去重（持仓中不重复画 buy）、出场 = 反向 sell（flip）/
- *     止盈 +2×ATR14 / 止损 −1×ATR14 / 持有 240 根超时；连亏 3 笔暂停 10 根、每次平仓冷却 3 根；
+ *   · 信号：score ≥ +0.55 → buy；≤ −0.55 → sell；否则 hold；
+ *   · 入场过滤（只做多）：趋势过滤 close > EMA200 且 EMA50 > EMA200（regime_filter）；
+ *     突破过滤 close ≥ 前 40 根最高价（breakout_lookback，不含当前 bar）；
+ *     同向去重（持仓中不重复画 buy）；
+ *   · 出场（按序判定，命中即平）：止盈 +5×ATR14 → 止损 −1.25×ATR14 →
+ *     移动止盈（持仓期最高收盘 − 当前收盘 ≥ 1.75×ATR_entry）→ 持有 240 根超时；
+ *     flip 出场默认关闭（exit_on_flip=false）；连亏 3 笔暂停 10 根、每次平仓冷却 3 根；
  *     被拦候选计入 stats.blocked（shadowCount）。
  *   · 单位口径：所有 R 类统计（return_r / avg_win_unit / avg_loss_unit / net_return_unit /
  *     max_drawdown_unit / profit_factor 分子分母）统一为 **R 单位** —— 1R = 入场时 1×ATR14
@@ -57,10 +62,20 @@ export const HORIZON_OF: Record<SignInterval, VoteHorizon> = {
 // ---------------------------------------------------------------------------
 
 export interface Params {
-  /** |score| ≥ threshold 才出 buy/sell（0.45） */
+  /** 是否启用社区投票因子（true=full 五因子；false=native 四因子，vote 权重按比例分给其余四项） */
+  use_vote: boolean;
+  /** |score| ≥ threshold 才出 buy/sell（0.55） */
   score_threshold: number;
   /** vote 分量可用的最小样本 total（<3 → vote=0 并把 0.20 权重按比例分给其余四项） */
   vote_min_total: number;
+  /** 趋势过滤：close > EMA(slow) 且 EMA(fast) > EMA(slow) 才允许入场（true） */
+  regime_filter: boolean;
+  /** 趋势过滤快线 EMA 周期（50） */
+  regime_fast_ema: number;
+  /** 趋势过滤慢线 EMA 周期（200） */
+  regime_slow_ema: number;
+  /** 突破过滤：close ≥ 前 N 根最高价才允许入场（40；0=关闭） */
+  breakout_lookback: number;
   /** 持有上限：N 根 K 线超时平仓（240） */
   hold_bars_limit: number;
   /** 平仓后冷却 N 根不出新 buy（3） */
@@ -69,10 +84,14 @@ export interface Params {
   loss_streak_limit: number;
   /** 触发后暂停 N 根不出新 buy（10） */
   loss_pause_bars: number;
-  /** 止盈 = 入场价 + tp_atr_mult × ATR14（2） */
+  /** 止盈 = 入场价 + tp_atr_mult × ATR14（5） */
   tp_atr_mult: number;
-  /** 止损 = 入场价 − sl_atr_mult × ATR14（1） */
+  /** 止损 = 入场价 − sl_atr_mult × ATR14（1.25） */
   sl_atr_mult: number;
+  /** 移动止盈：持仓期最高收盘 − 当前收盘 ≥ trail_atr_mult × ATR14(入场) 即平（1.75；0=关闭） */
+  trail_atr_mult: number;
+  /** 反向 sell 信号是否平仓（flip 出场；false=不平，由 tp/sl/trail/timeout 出场） */
+  exit_on_flip: boolean;
   /** ATR 周期（14） */
   atr_period: number;
   /** m0 需要的历史根数（k=12 → 12） */
@@ -96,14 +115,21 @@ export interface Params {
 }
 
 export const DEFAULT_PARAMS: Params = {
-  score_threshold: 0.45,
+  use_vote: true,
+  score_threshold: 0.55,
   vote_min_total: 3,
+  regime_filter: true,
+  regime_fast_ema: 50,
+  regime_slow_ema: 200,
+  breakout_lookback: 40,
   hold_bars_limit: 240,
   entry_cooldown_bars: 3,
   loss_streak_limit: 3,
   loss_pause_bars: 10,
-  tp_atr_mult: 2,
-  sl_atr_mult: 1,
+  tp_atr_mult: 5,
+  sl_atr_mult: 1.25,
+  trail_atr_mult: 1.75,
+  exit_on_flip: false,
   atr_period: 14,
   momentum_min_bar: 12,
   trend_min_bars: 30,
@@ -140,7 +166,7 @@ export interface Marker {
   components: Components;
 }
 
-export type ExitReason = 'tp' | 'sl' | 'flip' | 'timeout';
+export type ExitReason = 'tp' | 'sl' | 'trail' | 'flip' | 'timeout';
 export interface TradeDetail {
   entry_time: number;
   exit_time: number;
@@ -469,7 +495,7 @@ const basisAt = (
  */
 export const combineScore = (c: Components, params?: Partial<Params>): number => {
   const p = mergeParams(params);
-  const w = c.vote_total >= p.vote_min_total
+  const w = (p.use_vote && c.vote_total >= p.vote_min_total)
     ? p.weights
     : {
       m0: p.weights.m0 / (1 - p.weights.vote),
@@ -501,7 +527,8 @@ export const componentReasons = (c: Components, score: number, params?: Partial<
   if (c.basis !== 0) reasons.push('BASIS_Z');
   if (c.trend !== 0) reasons.push('TREND');
   if (c.volume !== 0) reasons.push('VOLUME');
-  if (c.vote_total < p.vote_min_total) reasons.push('VOTE_INSUFFICIENT');
+  if (!p.use_vote) reasons.push('VOTE_DISABLED');
+  else if (c.vote_total < p.vote_min_total) reasons.push('VOTE_INSUFFICIENT');
   else if (c.vote !== 0 && score !== 0) reasons.push(c.vote * score > 0 ? 'VOTE_AGREE' : 'VOTE_CONFLICT');
   if (Math.abs(score) < p.score_threshold) reasons.push('SCORE_BELOW_THRESHOLD');
   return reasons;
@@ -510,6 +537,7 @@ export const componentReasons = (c: Components, score: number, params?: Partial<
 const EXIT_REASON_CODE: Record<ExitReason, string> = {
   tp: 'TAKE_PROFIT',
   sl: 'STOP_LOSS',
+  trail: 'TRAIL_STOP',
   flip: 'REVERSAL_SIGNAL',
   timeout: 'TIMEOUT_EXIT',
 };
@@ -539,6 +567,10 @@ interface InternalPos {
   entryPrice: number;
   entryAtr: number;
   entryScore: number;
+  /** 持仓期最高收盘（移动止盈基准） */
+  bestClose: number;
+  /** 固定止损价 = entry − sl_atr_mult × ATR_entry */
+  stopPrice: number;
 }
 
 /**
@@ -582,6 +614,21 @@ export const computeJinliSignal = (
   const ema12 = emaSeries(closes, 12);
   const ema26 = emaSeries(closes, 26);
   const atrVal = atrSeries(closed, p.atr_period);
+  const emaFast = p.regime_filter ? emaSeries(closes, p.regime_fast_ema) : [];
+  const emaSlow = p.regime_filter ? emaSeries(closes, p.regime_slow_ema) : [];
+  // 突破过滤用：highBefore[i] = max(high[i−N .. i−1])（不含当前 bar）；不足 N 根为 null
+  const highBefore: (number | null)[] = new Array(closed.length).fill(null);
+  if (p.breakout_lookback > 0) {
+    const K = p.breakout_lookback;
+    for (let i = K; i < closed.length; i++) {
+      let m = -Infinity;
+      for (let k = 1; k <= K; k++) {
+        const h = closed[i - k].h;
+        if (h > m) m = h;
+      }
+      highBefore[i] = m;
+    }
+  }
 
   const futByT = new Map<number, number>();
   for (const f of input.futures ?? []) futByT.set(f.t, f.c);
@@ -642,10 +689,12 @@ export const computeJinliSignal = (
 
     // ---- ②a 持仓出场（tp → sl → flip → timeout 依序判定，命中即平）----
     if (position) {
+      if (price > position.bestClose) position.bestClose = price;
       let exitReason: ExitReason | null = null;
       if (price >= position.entryPrice + p.tp_atr_mult * position.entryAtr) exitReason = 'tp';
-      else if (price <= position.entryPrice - p.sl_atr_mult * position.entryAtr) exitReason = 'sl';
-      else if (signals[i] === 'sell') exitReason = 'flip';
+      else if (price <= position.stopPrice) exitReason = 'sl';
+      else if (p.trail_atr_mult > 0 && position.bestClose - price >= p.trail_atr_mult * position.entryAtr) exitReason = 'trail';
+      else if (p.exit_on_flip && signals[i] === 'sell') exitReason = 'flip';
       else if (i - position.entryIndex >= p.hold_bars_limit) exitReason = 'timeout';
 
       if (exitReason !== null) {
@@ -704,6 +753,17 @@ export const computeJinliSignal = (
       } else if (i <= cooldownUntil) {
         blocked += 1;
         blockedReasonAt[i] = 'COOLDOWN';
+      } else if (p.regime_filter && !(
+        emaFast[i] !== null && emaSlow[i] !== null
+        && price > (emaSlow[i] as number) && (emaFast[i] as number) > (emaSlow[i] as number)
+      )) {
+        blocked += 1;
+        blockedReasonAt[i] = 'REGIME_FILTER';
+      } else if (p.breakout_lookback > 0 && !(
+        highBefore[i] !== null && price >= (highBefore[i] as number)
+      )) {
+        blocked += 1;
+        blockedReasonAt[i] = 'NO_BREAKOUT';
       } else {
         const entryAtr = atrVal[i];
         if (entryAtr === null || !(entryAtr > 0)) {
@@ -716,6 +776,8 @@ export const computeJinliSignal = (
             entryPrice: price,
             entryAtr,
             entryScore: scores[i],
+            bestClose: price,
+            stopPrice: price - p.sl_atr_mult * entryAtr,
           };
           markers.push({
             time: bar.t,
