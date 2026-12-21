@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "package": "@0xfits/sign",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "strategy": {
     "id": "v3-winrate",
     "name_zh": "策略 v3 · 胜率型（目标胜率 61.8%）",
@@ -571,5 +571,5 @@
     "repo": "https://github.com/0xfits/sign",
     "changelog": "https://github.com/0xfits/sign/blob/main/CHANGELOG.md"
   },
-  "generated_at": "2026-12-21T00:35:16.506Z"
+  "generated_at": "2026-12-21T04:51:18.637Z"
 }

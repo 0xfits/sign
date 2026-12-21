@@ -1,3 +1,13 @@
+## 0.4.1 (2026-12-21) —— 输出契约：买卖动作 `actions`（时间/价格/数量/配对/出场原因）
+
+策略口径与回测结果**完全不变**（仍 v3 胜率型：BTC native 259 笔 / 胜率 61.78% / PF 1.74；ETH native 255 / 62.35%）。仅输出契约**新增**字段（向后兼容）：
+
+- `ComputeOutput.actions: Action[]` —— 买卖动作清单，专给下游在 K 线图上打标记：`{ trade_id, time, action: 'buy'|'sell', price, qty, score, exit_reason?(仅 sell) }`；按时间升序，每笔成交 = buy + sell 两条（`trade_id` 从 1 起配对；末尾未平仓只有一条 buy，`trade_id = trades.length + 1`）。`time` = bar open ms（该 bar 收盘时执行），`price` = 该 bar 收盘价。
+- `qty`（数量）：把每笔风险归一成「1R（1×ATR 价格变动）= 1 个计价单位」时的标的数量 → `qty = 1 / ATR_entry`（base 单位，round6）；按该数量成交时每笔盈亏（计价货币）= `return_r`（R）。换成自己的仓位：`qty_actual = qty × 每 R 资金`。
+- `Marker` 增 `trade_id` / `qty`，sell marker 增 `exit_reason`（原来是藏在 `reasons` 里的 `EXIT_REASON_CODE`）。
+- `TradeDetail` 增 `trade_id` / `entry_atr` / `qty`。
+- 测试：新增 `test/actions.test.mjs`（4 用例：成对/配对/升序；qty = 1/ATR 且 qty×价差 ≈ return_r；markers 带 trade_id/qty/exit_reason；空输入 actions=[]）。总计 37 → **41 用例全绿**。
+
 ## 公网元数据 strategy.json（2026-12-21，非策略/非版本变更）
 
 - 新增根目录 `strategy.json`：机器可读的策略元数据（version / 目标 61.8% / 默认参数 / 因子权重 / 规则摘要 / 12 组官方回测含五门槛 / 注意事项），入库并纳入 npm 包（`exports["./strategy.json"]`）→ 公网读 `https://cdn.jsdelivr.net/gh/0xfits/sign@main/strategy.json`。

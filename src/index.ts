@@ -30,8 +30,11 @@
  * 导出契约：
  *   computeJinliSignal(input: ComputeInput, params?: Partial<Params>): ComputeOutput
  *   类型：Candle、FuturesPoint、VoteAgg、Params、SignalResult（及 ComputeInput/ComputeOutput/
- *         Components/VoteSnapshot/Marker/TradeDetail/Stats/Summary/PositionDetail/SignalSide/
+ *         Components/VoteSnapshot/Marker/Action/TradeDetail/Stats/Summary/PositionDetail/SignalSide/
  *         SignInterval/VoteHorizon/ExitReason/PeriodBounds）
+ *   输出 actions：买卖动作清单（buy/sell 成对，trade_id 配对，含 time/price/qty/exit_reason）——
+ *     给下游在 K 线图上打标记用；qty = 1/ATR_entry（base 单位，使 1R = 1 个计价单位）；
+ *     markers 与 trades 也各带 trade_id / qty（sell marker 带 exit_reason）。
  *   常量：DEFAULT_PARAMS、SIGN_INTERVALS、VOTE_HORIZONS、HORIZON_OF
  *   纯函数：combineScore、signalFromScore、confidenceOf、componentReasons、periodKey、periodBounds、
  *           round4、round6
@@ -169,9 +172,12 @@ export interface Components {
 export interface VoteSnapshot { bull: number; bear: number; total: number; net: number }
 
 export interface Marker {
-  time: number;              // bar open ms
+  time: number;              // bar open ms（该 bar 收盘时执行）
   signal: 'buy' | 'sell';
-  price: number;             // K 线 close 价
+  price: number;             // 执行价 = 该 bar close 价
+  qty: number;               // 数量（标的 base 单位；口径见 Action.qty）
+  trade_id: number;          // 所属成交编号（1 起；buy/sell 配对同号；= trades[trade_id-1]）
+  exit_reason?: ExitReason;  // 仅 sell：平仓原因
   score: number;
   reasons: string[];
   components: Components;
@@ -179,13 +185,33 @@ export interface Marker {
 
 export type ExitReason = 'tp' | 'sl' | 'trail' | 'profit_time' | 'flip' | 'timeout';
 export interface TradeDetail {
+  trade_id: number;          // 1 起，按开仓顺序
   entry_time: number;
   exit_time: number;
   entry_price: number;
   exit_price: number;
+  entry_atr: number;         // 入场时 ATR14
+  qty: number;               // 数量（标的 base 单位；口径见 Action.qty）
   result: 'win' | 'loss' | 'flat';
   return_r: number;          // (exit-entry)/ATR_entry，R 单位
   exit_reason: ExitReason;
+}
+
+/**
+ * 买卖动作（给下游在 K 线图上打标记用）：每笔成交 = 一条 buy + 一条 sell（trade_id 配对），按时间升序。
+ *
+ * qty 口径：把每笔风险归一成「1R（= 1×ATR 价格变动）= 1 个计价单位」时的标的数量 →
+ *   qty = 1 / ATR_entry（base 单位）。按该数量成交时，每笔盈亏（计价货币）= return_r（R，数值相等）。
+ *   要换算成自己的仓位：qty_actual = qty × 每 R 资金（计价货币），保持不变的比例关系。
+ */
+export interface Action {
+  trade_id: number;
+  time: number;              // bar open ms（该 bar 收盘时执行；与 markers/summary 同一时间轴）
+  action: 'buy' | 'sell';
+  price: number;             // 执行价 = 该 bar close 价
+  qty: number;
+  score: number;
+  exit_reason?: ExitReason;  // 仅 sell
 }
 
 export interface Stats {
@@ -249,6 +275,8 @@ export interface ComputeInput {
 
 export interface ComputeOutput {
   markers: Marker[];
+  /** 买卖动作清单（buy/sell 成对，带 time/price/qty/exit_reason）——给下游画 K 线标记用 */
+  actions: Action[];
   summary: Summary;
   stats: Stats;
   trades: TradeDetail[];
@@ -574,6 +602,8 @@ const emptyStats = (): Stats => ({
 // ---------------------------------------------------------------------------
 
 interface InternalPos {
+  tradeId: number;
+  qty: number;
   entryIndex: number;
   entryTime: number;
   entryPrice: number;
@@ -608,6 +638,7 @@ export const computeJinliSignal = (
     const zeroComponents: Components = { m0: 0, basis: 0, trend: 0, volume: 0, vote: 0, vote_total: 0 };
     return {
       markers: [],
+      actions: [],
       summary: {
         signal: 'hold', direction: 'neutral', score: 0, confidence: 0.5,
         components: zeroComponents, vote: { bull: 0, bear: 0, total: 0, net: 0 },
@@ -678,7 +709,9 @@ export const computeJinliSignal = (
 
   // ② 风控 + 回测（出场优先于入场；只做多 buy 入场，sell 只作为出场）
   const markers: Marker[] = [];
+  const actions: Action[] = [];
   const trades: TradeDetail[] = [];
+  let tradeSeq = 0;
   const blockedReasonAt: (string | null)[] = new Array(closed.length).fill(null);
   let position: InternalPos | null = null;
   let cooldownUntil = -1;
@@ -720,10 +753,13 @@ export const computeJinliSignal = (
         const returnR = round4((price - position.entryPrice) / position.entryAtr);
         const result: TradeDetail['result'] = returnR > 0 ? 'win' : returnR < 0 ? 'loss' : 'flat';
         trades.push({
+          trade_id: position.tradeId,
           entry_time: position.entryTime,
           exit_time: bar.t,
           entry_price: round6(position.entryPrice),
           exit_price: round6(price),
+          entry_atr: round6(position.entryAtr),
+          qty: position.qty,
           result,
           return_r: returnR,
           exit_reason: exitReason,
@@ -747,9 +783,21 @@ export const computeJinliSignal = (
           time: bar.t,
           signal: 'sell',
           price: round6(price),
+          qty: position.qty,
+          trade_id: position.tradeId,
+          exit_reason: exitReason,
           score: scores[i],
           reasons: [EXIT_REASON_CODE[exitReason], ...reasonsPerBar[i].filter((r) => r !== 'SCORE_BELOW_THRESHOLD')],
           components: markerComponents(compsI),
+        });
+        actions.push({
+          trade_id: position.tradeId,
+          time: bar.t,
+          action: 'sell',
+          price: round6(price),
+          qty: position.qty,
+          score: scores[i],
+          exit_reason: exitReason,
         });
 
         position = null;
@@ -789,7 +837,11 @@ export const computeJinliSignal = (
           blocked += 1;
           blockedReasonAt[i] = 'ATR_WARMUP';
         } else {
+          const tradeId = ++tradeSeq;
+          const qty = round6(1 / entryAtr); // 1R(=1×ATR) 对应 1 个计价单位的标的数量
           position = {
+            tradeId,
+            qty,
             entryIndex: i,
             entryTime: bar.t,
             entryPrice: price,
@@ -802,9 +854,19 @@ export const computeJinliSignal = (
             time: bar.t,
             signal: 'buy',
             price: round6(price),
+            qty,
+            trade_id: tradeId,
             score: scores[i],
             reasons: reasonsPerBar[i],
             components: markerComponents(compsI),
+          });
+          actions.push({
+            trade_id: tradeId,
+            time: bar.t,
+            action: 'buy',
+            price: round6(price),
+            qty,
+            score: scores[i],
           });
         }
       }
@@ -887,5 +949,5 @@ export const computeJinliSignal = (
     trades: exitsByBar.get(bar.t) ?? [],
   }));
 
-  return { markers, summary, stats, trades, position: positionOut, results };
+  return { markers, actions, summary, stats, trades, position: positionOut, results };
 };
