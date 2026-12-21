@@ -121,6 +121,12 @@ const metricsOf = (out) => {
 
 /* -------------------------------------------------------------------------- */
 
+/**
+ * 策略思路一段话（给其它 AI 学习的 brief）：言简意赅、只留核心规则与关键数字。
+ * 硬约束：≤ 280 字符且 ≤ 140 汉字（test/strategy-meta.test.mjs 断言）。
+ */
+const BRIEF = "只做多，1h BTC/ETH。逐根收盘K线五因子加权打分（动量.32/基差.22/趋势.18/投票.20/量能.08；无投票归一到.40/.275/.225/0，阈值±0.55）。仅当收盘>EMA200、EMA50>EMA200且创30根新高才入场。1R=入场ATR14。出场按序：+5ATR止盈；-3ATR止损（最高收盘≥入场+1ATR后抬止损至入场+0.5ATR）；持≥36根且收盘>入场即时间获利；超时240根。trail默认关、反向信号不平。平仓冷却3根、连亏3笔停10根。全区间胜率61.78%（259笔，PF1.74，0费，OOS约55%）。";
+
 const P = DEFAULT_PARAMS;
 
 /** 因子表：weight = full 五因子权重；native_weight = vote 不可用时按比例归一后的权重 */
@@ -214,6 +220,7 @@ const meta = {
     id: 'v3-winrate',
     name_zh: '策略 v3 · 胜率型（目标胜率 61.8%）',
     name_en: 'Strategy v3 · Win-rate (target 61.8%)',
+    brief: BRIEF,
     type: 'winrate',
     target_win_rate: 0.618,
     intervals_tested: ['1h'],

@@ -146,7 +146,7 @@ node scripts/backtest.mjs --spot btc_spot.json --futures btc_futures.json --mode
 
 仓库根目录的 `strategy.json` 是给下游展示用的**机器可读策略元数据**（入库、随包发布）：
 
-- 内容：`version`（= package.json 版本）、`strategy`（胜率型 / 目标胜率 0.618 / 测试适用范围 / 注意事项）、`params`（当前 `DEFAULT_PARAMS`）、`factors`（五因子 + full 权重与 native 权重）、`rules`（入场/出场顺序/锁盈/时间获利/冷却…）、`exit_reasons`、`dataset`、`gates`、`backtest_runs`（BTC+ETH × native/full × 全区间·IS·OOS 共 12 组，含五门槛判定）、`links`。
+- 内容：`version`（= package.json 版本）、`strategy`（胜率型 / 目标胜率 0.618 / **`brief` 一段话策略思路 ≤280 字符·≤140 汉字，给其它 AI 学习** / 测试适用范围 / 注意事项）、`params`（当前 `DEFAULT_PARAMS`）、`factors`（五因子 + full 权重与 native 权重）、`rules`（入场/出场顺序/锁盈/时间获利/冷却…）、`exit_reasons`、`dataset`、`gates`、`backtest_runs`（BTC+ETH × native/full × 全区间·IS·OOS 共 12 组，含五门槛判定）、`links`。
 - 公网地址（jsDelivr，CORS `*`，免鉴权，**读最新 = @main**）：
 
   ```

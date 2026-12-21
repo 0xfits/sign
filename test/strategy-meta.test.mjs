@@ -24,6 +24,20 @@ test('strategy.json 字段：胜率型目标 / 版本适用范围', () => {
   assert.ok(Array.isArray(meta.strategy.caveats_zh) && meta.strategy.caveats_zh.length >= 3);
 });
 
+test('strategy.brief：一段话策略思路，≤280 字符且 ≤140 汉字（给其它 AI 学习用）', () => {
+  const brief = meta.strategy.brief;
+  assert.equal(typeof brief, 'string');
+  assert.ok(brief.length > 80, 'brief 太短，没覆盖核心规则');
+  assert.ok(brief.length <= 280, `brief ${brief.length} 字符，超过 280 上限`);
+  const cjk = (brief.match(/[\u4e00-\u9fff]/g) || []).length;
+  assert.ok(cjk <= 140, `brief ${cjk} 汉字，超过 140 上限`);
+  assert.ok(!brief.includes('\n'), 'brief 必须是单段文字');
+  // 核心要素：方向/标的、阈值、趋势过滤、突破、锁盈、时间获利、胜率
+  for (const kw of ['只做多', '0.55', 'EMA200', '30', 'ATR', '36', '61.78%']) {
+    assert.ok(brief.includes(kw), `brief 缺核心要素 ${kw}`);
+  }
+});
+
 test('factors：full 权重和为 1，native（vote=0）重归一化后和也为 1', () => {
   const sum = (k) => meta.factors.reduce((a, f) => a + f[k], 0);
   assert.ok(Math.abs(sum('weight') - 1) < 1e-9);
