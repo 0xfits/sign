@@ -48,6 +48,22 @@ test('factors：full 权重和为 1，native（vote=0）重归一化后和也为
   for (const f of meta.factors) assert.ok(f.name_zh && f.name_en);
 });
 
+test('variants：native / full 两套口径（权重各自归一、与 use_vote 对应）', () => {
+  assert.equal(meta.variants.length, 2);
+  const byId = Object.fromEntries(meta.variants.map((v) => [v.id, v]));
+  assert.equal(byId.native.use_vote, false);
+  assert.equal(byId.full.use_vote, true);
+  assert.equal(byId.native.weights.vote, 0);
+  assert.ok(Math.abs(Object.values(byId.native.weights).reduce((a, b) => a + b, 0) - 1) < 1e-9);
+  assert.ok(Math.abs(Object.values(byId.full.weights).reduce((a, b) => a + b, 0) - 1) < 1e-9);
+  assert.deepEqual(byId.full.weights, meta.params.weights);
+  for (const v of meta.variants) assert.ok(v.name_zh && v.name_en && v.desc_zh && v.desc_en);
+  // 回测表两种 mode 都有：native 为主口径（全区间全过），full 为伪投票参考
+  const modes = new Set(meta.backtest_runs.map((r) => r.mode));
+  assert.deepEqual([...modes].sort(), ['full', 'native']);
+  assert.equal(meta.default_variant, 'full');
+});
+
 test('rules：0.4.0 口径（锁盈 + 时间获利 + trail 关 + 突破 30）与参数一致', () => {
   const p = meta.params;
   const r = meta.rules;

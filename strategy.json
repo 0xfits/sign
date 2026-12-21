@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "package": "@0xfits/sign",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "strategy": {
     "id": "v3-winrate",
     "name_zh": "策略 v3 · 胜率型（目标胜率 61.8%）",
@@ -119,6 +119,39 @@
       "name_en": "Volume deviation"
     }
   ],
+  "variants": [
+    {
+      "id": "native",
+      "use_vote": false,
+      "name_zh": "native · 无社区投票（四因子）",
+      "name_en": "native · no community vote (4 factors)",
+      "weights": {
+        "m0": 0.4,
+        "basis": 0.275,
+        "trend": 0.225,
+        "vote": 0,
+        "volume": 0.1
+      },
+      "desc_zh": "去掉 vote 因子，其 0.20 权重按比例分给其余四项；回测主口径（五门槛按它验收）。",
+      "desc_en": "Vote factor dropped; its 0.20 weight is redistributed to the other four. Primary backtest variant."
+    },
+    {
+      "id": "full",
+      "use_vote": true,
+      "name_zh": "full · 含社区投票（五因子）",
+      "name_en": "full · with community vote (5 factors)",
+      "weights": {
+        "m0": 0.32,
+        "basis": 0.22,
+        "trend": 0.18,
+        "vote": 0.2,
+        "volume": 0.08
+      },
+      "desc_zh": "五因子，vote 权重 0.20；投票样本不足（total < 3 或未传 voteAggs）时权重自动回退，结果等于 native。",
+      "desc_en": "Five factors with vote weight 0.20; falls back to native weights when vote samples are insufficient."
+    }
+  ],
+  "default_variant": "full",
   "rules": {
     "side": "long_only",
     "entry": {
@@ -571,5 +604,5 @@
     "repo": "https://github.com/0xfits/sign",
     "changelog": "https://github.com/0xfits/sign/blob/main/CHANGELOG.md"
   },
-  "generated_at": "2026-12-21T04:51:18.637Z"
+  "generated_at": "2026-12-21T05:26:45.745Z"
 }

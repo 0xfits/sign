@@ -139,6 +139,28 @@ const FACTORS = [
   f('volume', P.weights.volume, 0.10, '量能偏离', 'Volume deviation'),
 ];
 
+/** 两套口径（下游分屏切换）：native = 四因子无投票；full = 五因子含投票（样本不足自动回退） */
+const VARIANTS = [
+  {
+    id: 'native',
+    use_vote: false,
+    name_zh: 'native · 无社区投票（四因子）',
+    name_en: 'native · no community vote (4 factors)',
+    weights: { m0: 0.40, basis: 0.275, trend: 0.225, vote: 0, volume: 0.10 },
+    desc_zh: '去掉 vote 因子，其 0.20 权重按比例分给其余四项；回测主口径（五门槛按它验收）。',
+    desc_en: 'Vote factor dropped; its 0.20 weight is redistributed to the other four. Primary backtest variant.',
+  },
+  {
+    id: 'full',
+    use_vote: true,
+    name_zh: 'full · 含社区投票（五因子）',
+    name_en: 'full · with community vote (5 factors)',
+    weights: { ...P.weights },
+    desc_zh: '五因子，vote 权重 0.20；投票样本不足（total < 3 或未传 voteAggs）时权重自动回退，结果等于 native。',
+    desc_en: 'Five factors with vote weight 0.20; falls back to native weights when vote samples are insufficient.',
+  },
+];
+
 const RULES = {
   side: 'long_only',
   entry: {
@@ -240,6 +262,8 @@ const meta = {
   },
   params: P,
   factors: FACTORS,
+  variants: VARIANTS,
+  default_variant: P.use_vote ? 'full' : 'native',
   rules: RULES,
   exit_reasons: EXIT_REASONS,
   dataset: {

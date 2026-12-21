@@ -30,7 +30,7 @@ git 依赖安装时 npm 会装本包 devDeps 并自动执行 `prepare`（= `npm 
 import { computeJinliSignal, DEFAULT_PARAMS, periodBounds, periodKey } from '@0xfits/sign';
 ```
 
-## 输入 / 输出契约（v0.4.1 真实导出）
+## 输入 / 输出契约（v0.4.2 真实导出）
 
 主入口：`computeJinliSignal(input: ComputeInput, params?: Partial<Params>): ComputeOutput`
 （第二参数为参数覆盖，与 `DEFAULT_PARAMS` 合并；多数调用方只传第一参）。
@@ -52,6 +52,7 @@ K 线周期 → 投票周期（`HORIZON_OF`）：`1h↔1h`、`1d↔D`、`1w↔W`
 
 ```ts
 {
+  variant: 'native' | 'full'; // 本次口径：params.use_vote=false → native（四因子）；true（默认）→ full（五因子）
   markers: Marker[];          // [{ time, signal: 'buy'|'sell', price, qty, trade_id, exit_reason?, score, reasons, components }]
   actions: Action[];          // 买卖动作清单（画 K 线标记用）：[{ trade_id, time, action: 'buy'|'sell', price, qty,
                               //   score, exit_reason?(仅 sell) }]，按时间升序，每笔成交 = buy+sell 两条（trade_id 配对）；
@@ -72,6 +73,8 @@ K 线周期 → 投票周期（`HORIZON_OF`）：`1h↔1h`、`1d↔D`、`1w↔W`
 }
 ```
 
+**两套口径（`native` / `full`，供下游分两屏切换）**：`computeJinliVariants(input, params?) → { native, full }` 一次算两套（等价于分别 `computeJinliSignal(input, { ...params, use_vote: false|true })`）；每份输出都带 `variant`。缺 `voteAggs` / 样本不足时 full 的权重回退，数值等于 native。
+
 **`qty`（数量）口径**：把每笔风险归一成「1R（= 1×ATR 价格变动）= 1 个计价单位」时的标的数量 →
 `qty = 1 / ATR_entry`（base 单位，round6）。按该数量成交时每笔盈亏（计价货币）= `return_r`（R）。换成自己的仓位：`qty_actual = qty × 每 R 资金`。
 `time` 为 bar open ms（该 bar 收盘时执行），`price` 为该 bar 收盘价——与 `markers` / `summary.bar_time` 同一时间轴。
@@ -79,8 +82,9 @@ K 线周期 → 投票周期（`HORIZON_OF`）：`1h↔1h`、`1d↔D`、`1w↔W`
 ### 其余导出
 
 - 常量：`DEFAULT_PARAMS`（`Params` 默认值）、`SIGN_INTERVALS`、`VOTE_HORIZONS`、`HORIZON_OF`
+- 函数：`computeJinliVariants(input, params?)` → `{ native, full }`（两套口径）
 - 类型：`SignInterval`、`VoteHorizon`、`SignalSide`、`Candle`、`FuturesPoint`、`VoteAgg`、`Params`、
-  `ComputeInput`、`ComputeOutput`、`Components`、`VoteSnapshot`、`Marker`、`Action`、`TradeDetail`、`ExitReason`、
+  `ComputeInput`、`ComputeOutput`、`StrategyVariant`、`Components`、`VoteSnapshot`、`Marker`、`Action`、`TradeDetail`、`ExitReason`、
   `Stats`、`Summary`、`PositionDetail`、`SignalResult`、`PeriodBounds`
 - 纯函数：`combineScore(c, params?)`、`signalFromScore(score, params?)`、`confidenceOf(score)`、
   `componentReasons(c, score, params?)`、`periodKey(horizon, timeMs)`、`periodBounds(horizon, timeMs)`、
@@ -154,7 +158,7 @@ node scripts/backtest.mjs --spot btc_spot.json --futures btc_futures.json --mode
 
 仓库根目录的 `strategy.json` 是给下游展示用的**机器可读策略元数据**（入库、随包发布）：
 
-- 内容：`version`（= package.json 版本）、`strategy`（胜率型 / 目标胜率 0.618 / **`brief` 一段话策略思路 ≤280 字符·≤140 汉字，给其它 AI 学习** / 测试适用范围 / 注意事项）、`params`（当前 `DEFAULT_PARAMS`）、`factors`（五因子 + full 权重与 native 权重）、`rules`（入场/出场顺序/锁盈/时间获利/冷却…）、`exit_reasons`、`dataset`、`gates`、`backtest_runs`（BTC+ETH × native/full × 全区间·IS·OOS 共 12 组，含五门槛判定）、`links`。
+- 内容：`version`（= package.json 版本）、`strategy`（胜率型 / 目标胜率 0.618 / **`brief` 一段话策略思路 ≤280 字符·≤140 汉字，给其它 AI 学习** / 测试适用范围 / 注意事项）、`variants`（native / full 两套口径的名称、use_vote、权重、说明）、`default_variant`、`params`（当前 `DEFAULT_PARAMS`）、`factors`（五因子 + full 权重与 native 权重）、`rules`（入场/出场顺序/锁盈/时间获利/冷却…）、`exit_reasons`、`dataset`、`gates`、`backtest_runs`（BTC+ETH × native/full × 全区间·IS·OOS 共 12 组，含五门槛判定）、`links`。
 - 公网地址（jsDelivr，CORS `*`，免鉴权，**读最新 = @main**）：
 
   ```
@@ -227,7 +231,7 @@ npm run strategy:meta    # 重生成 strategy.json（需 data/）
 npm run strategy:purge   # push 后刷新 jsDelivr @main 缓存
 ```
 
-当前状态：v0.4.1 —— 策略 v3 口径（胜率型：锁盈止损 + 时间获利出场）不变；输出新增 `actions`（买卖动作 time/price/qty/trade_id/exit_reason），41 个单测全绿。
+当前状态：v0.4.2 —— 策略 v3 口径（胜率型：锁盈止损 + 时间获利出场）不变；输出带 `variant`（native/full）+ `actions`，新增 `computeJinliVariants` 一次出两套口径；46 个单测全绿。
 
 **v3 回测（BTCUSDT 1h 2022-01..2026-11，native 无投票）**：259 笔，胜率 **61.78%**（BE 48.14%，+13.64pp），期望 0.7355R，PF 1.74，net/maxDD 9.10 → 五门槛全过；full（伪投票）263 笔，胜率 61.98%，PF 1.67，recov 8.44 → 全过。ETHUSDT：native 255 笔，胜率 62.35%，PF 1.66，recov 7.16 → 全过。
 （胜率来自锁盈止损把一部分原本的亏损单变成 +0.5R 小赢 + 36 根时间获利出场；分段表现见 CHANGELOG 0.4.0 的 IS/OOS 表）

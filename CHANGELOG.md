@@ -1,3 +1,12 @@
+## 0.4.2 (2026-12-21) —— 输出标注口径 `variant`（native / full）+ `computeJinliVariants`
+
+策略口径与回测结果**完全不变**（仍 v3 胜率型：BTC native 259 笔 / 61.78% / PF 1.74）。为下游把两种口径分两屏（用户切换）而加：
+
+- `ComputeOutput.variant: 'native' | 'full'` —— 由 `params.use_vote` 决定（false → native 四因子；true/默认 → full 五因子）；空数据早返回同样带 `variant`。缺 `voteAggs`/样本不足时 full 权重回退，数值等于 native（`variant` 仍标 full）。
+- 新增导出 `computeJinliVariants(input, params?) → { native, full }`：一次算两套（等价于分别 `computeJinliSignal(input, { ...params, use_vote: false|true })`），其余 params 覆盖对两者同时生效。
+- `strategy.json` 新增 `variants`（native/full 的 use_vote、权重、说明，中英）与 `default_variant: 'full'`。
+- 测试：新增 `test/variants.test.mjs`（4 用例）+ `strategy-meta` 的 variants 用例；总计 41 → **46 用例全绿**。
+
 ## 0.4.1 (2026-12-21) —— 输出契约：买卖动作 `actions`（时间/价格/数量/配对/出场原因）
 
 策略口径与回测结果**完全不变**（仍 v3 胜率型：BTC native 259 笔 / 胜率 61.78% / PF 1.74；ETH native 255 / 62.35%）。仅输出契约**新增**字段（向后兼容）：

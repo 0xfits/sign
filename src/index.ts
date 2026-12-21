@@ -28,7 +28,8 @@
  * （周一为周首）、M='YYYY-MM'；周期结束 = 下一个边界（1h=整点、D=UTC 零点、W=下周一、M=下月 1 日）。
  *
  * 导出契约：
- *   computeJinliSignal(input: ComputeInput, params?: Partial<Params>): ComputeOutput
+ *   computeJinliSignal(input: ComputeInput, params?: Partial<Params>): ComputeOutput（带 variant: 'native'|'full'）
+ *   computeJinliVariants(input, params?) → { native, full }（一次出两套口径，供下游两屏切换）
  *   类型：Candle、FuturesPoint、VoteAgg、Params、SignalResult（及 ComputeInput/ComputeOutput/
  *         Components/VoteSnapshot/Marker/Action/TradeDetail/Stats/Summary/PositionDetail/SignalSide/
  *         SignInterval/VoteHorizon/ExitReason/PeriodBounds）
@@ -273,7 +274,12 @@ export interface ComputeInput {
   now?: number;
 }
 
+/** 口径变体：native = 无社区投票（四因子，vote 权重按比例分给其余四项）；full = 含社区投票（五因子） */
+export type StrategyVariant = 'native' | 'full';
+
 export interface ComputeOutput {
+  /** 本次结果的口径：由 params.use_vote 决定（false → native，true → full） */
+  variant: StrategyVariant;
   markers: Marker[];
   /** 买卖动作清单（buy/sell 成对，带 time/price/qty/exit_reason）——给下游画 K 线标记用 */
   actions: Action[];
@@ -625,6 +631,7 @@ export const computeJinliSignal = (
   params?: Partial<Params>,
 ): ComputeOutput => {
   const p = mergeParams(params);
+  const variant: StrategyVariant = p.use_vote ? 'full' : 'native';
   const interval = input.interval;
   const horizon = HORIZON_OF[interval];
   const now = input.now ?? Date.now();
@@ -637,6 +644,7 @@ export const computeJinliSignal = (
   if (closed.length === 0) {
     const zeroComponents: Components = { m0: 0, basis: 0, trend: 0, volume: 0, vote: 0, vote_total: 0 };
     return {
+      variant,
       markers: [],
       actions: [],
       summary: {
@@ -949,5 +957,20 @@ export const computeJinliSignal = (
     trades: exitsByBar.get(bar.t) ?? [],
   }));
 
-  return { markers, actions, summary, stats, trades, position: positionOut, results };
+  return { variant, markers, actions, summary, stats, trades, position: positionOut, results };
 };
+
+/**
+ * 一次算出 native / full 两套结果（同一个 input，供下游分成两个屏让用户切换）：
+ *   · native = use_vote:false —— 四因子（m0/basis/trend/volume，vote 的 0.20 权重按比例分给其余四项）
+ *   · full   = use_vote:true  —— 五因子（含 vote；投票样本不足 / 缺 voteAggs 时权重自动回退，结果等于 native）
+ * params 的其余覆盖对两者同时生效；两套结果各自带 `variant` 字段。
+ * 等价于分别调 computeJinliSignal(input, { ...params, use_vote: false|true })。
+ */
+export const computeJinliVariants = (
+  input: ComputeInput,
+  params?: Partial<Params>,
+): { native: ComputeOutput; full: ComputeOutput } => ({
+  native: computeJinliSignal(input, { ...params, use_vote: false }),
+  full: computeJinliSignal(input, { ...params, use_vote: true }),
+});
