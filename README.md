@@ -178,6 +178,45 @@ node scripts/backtest.mjs --spot btc_spot.json --futures btc_futures.json --mode
 jinli 通过 `npm i github:0xfits/sign#<tag>` 引入本库（`import { computeJinliSignal } from '@0xfits/sign'`）。
 策略迭代只在本仓进行：**只改 `src/` 与 `test/`，升版本、记 CHANGELOG、打 tag**。
 
+## 下游数据源：社区投票聚合 JSON（jinli 提供）
+
+jinli 已把社区投票聚合暴露为**公开只读 JSON**，本库下游可直接拉取、不经 jinli 后端鉴权：
+
+```
+GET https://jinlibenli.com/api/v2/sign/votes/agg?symbol=BTCUSDT[&horizon=1h|D|W|M][&limit=5000]
+```
+
+- **访问特性**：公开只读、`Access-Control-Allow-Origin: *`（CORS）、**无需鉴权**、`Cache-Control: max-age=15`（15s 缓存）。
+- **`horizon`** 缺省返回全部四种；**`limit`** 缺省 = 单 horizon 全历史（上限 5000 行）。
+
+**响应结构**（`schema: 1`）：
+
+```jsonc
+{
+  "schema": 1,
+  "symbol": "BTCUSDT",
+  "generated_at": "…",              // 生成时刻（ISO 8601）
+  "vote_min_total": 3,              // 最小投票样本阈值
+  "periods": [                      // 逐周期全历史
+    {
+      "horizon": "1h",              // '1h' | 'D' | 'W' | 'M'
+      "period_key": "2026-12-01T00", // UTC 对齐周期键（见下）
+      "bull": 12, "bear": 4, "total": 16,
+      "net": 8,                     // bull − bear（本库不使用）
+      "net_rate": 0.5,              // net / total（本库不使用）
+      "updated_at": "…"             // 该行最后更新时刻（本库不使用）
+    }
+  ]
+}
+```
+
+- **排序**：`periods` 按 **horizon 固定顺序（`1h` → `D` → `W` → `M`）+ `period_key` 升序**；该 symbol 无数据时空表返回 `periods: []`。
+- **字段兼容**：每行**直接兼容本库 `VoteAgg`**（`{ horizon, period_key, bull, bear, total }`），多出的 `net` / `net_rate` / `updated_at` 可忽略（多余字段不影响 `computeJinliSignal` 的 `voteAggs` 输入）。
+- **采样阈值**：响应里的 `vote_min_total`（=3）与本库一致 —— `total < 3` → vote 权重为 0 并把 0.20 权重按比例重分配给其余四项。
+- **`period_key` 为 UTC 对齐**：`1h = 'YYYY-MM-DDTHH'`、`D = 'YYYY-MM-DD'`、`W = ISO 周 'YYYY-Www'`（周一为周首）、`M = 'YYYY-MM'` —— 与本库 `periodKey(horizon, timeMs)` 输出完全一致，可直接对齐 K 线周期桶。
+- **用途边界**：**仅供 `full` 模式（`use_vote=true`）回测 / 真实社区因子评估**；`native` 模式（四因子）不需要。
+- **数据积累**：投票历史**从 2026-12 起开始积累**，故**未来可做真实投票回测**（替代下文「离线回测」里的 `synthesizeVotes` 伪投票流）；早期区间仍会因样本不足触发 `VOTE_INSUFFICIENT`。
+
 ## 开发
 
 ```bash
