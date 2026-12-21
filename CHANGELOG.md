@@ -1,3 +1,10 @@
+## 公网元数据 strategy.json（2026-12-21，非策略/非版本变更）
+
+- 新增根目录 `strategy.json`：机器可读的策略元数据（version / 目标 61.8% / 默认参数 / 因子权重 / 规则摘要 / 12 组官方回测含五门槛 / 注意事项），入库并纳入 npm 包（`exports["./strategy.json"]`）→ 公网读 `https://cdn.jsdelivr.net/gh/0xfits/sign@main/strategy.json`。
+- 新增 `scripts/build-strategy-meta.mjs`（`npm run strategy:meta`，需 `data/` + `scripts/fetch-data.mjs`）、`scripts/purge-jsdelivr.mjs`（`npm run strategy:purge`，push 后刷 jsDelivr 分支缓存）。
+- 新增 `test/strategy-meta.test.mjs`：断言 `strategy.json.version === package.json.version`、params 等于 `DEFAULT_PARAMS`、权重归一、12 组回测自洽、OOS 两币如实标 FAIL。测试总数 29 → 36。
+- 用途：jinli `/sign` 前端直接 fetch 该 JSON 展示策略版本 / 口径 / 官方回测，jinli 后端不参与。
+
 ## 仓库拆分与迭代约束（2026-12-21，非版本变更）
 
 - 0.3.0 策略线（v1 基线 / v2 的思路、参数、回测展示与策略注册表）拆至 `0xfits/lab.abbey` → 站点 https://lab.abq.longx.trade/ （Worker `lab-abbey`，custom domain `lab.abq.longx.trade`）。

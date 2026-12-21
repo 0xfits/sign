@@ -11,17 +11,21 @@
       "types": "./dist/index.d.ts",
       "require": "./dist/index.js",
       "default": "./dist/index.js"
-    }
+    },
+    "./strategy.json": "./strategy.json"
   },
   "files": [
     "dist",
+    "strategy.json",
     "README.md",
     "CHANGELOG.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "node --test test/*.test.mjs",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "strategy:meta": "node scripts/build-strategy-meta.mjs",
+    "strategy:purge": "node scripts/purge-jsdelivr.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

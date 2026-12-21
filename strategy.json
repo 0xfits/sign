@@ -1,0 +1,574 @@
+{
+  "schema": 1,
+  "package": "@0xfits/sign",
+  "version": "0.4.0",
+  "strategy": {
+    "id": "v3-winrate",
+    "name_zh": "策略 v3 · 胜率型（目标胜率 61.8%）",
+    "name_en": "Strategy v3 · Win-rate (target 61.8%)",
+    "type": "winrate",
+    "target_win_rate": 0.618,
+    "intervals_tested": [
+      "1h"
+    ],
+    "test_period": {
+      "from": "2022-01-01",
+      "to": "2026-11-30"
+    },
+    "caveats_zh": [
+      "仅在 1h + BTCUSDT/ETHUSDT 上回测与调参；其它周期/币种未验证。",
+      "手续费、滑点、资金费率均为 0（未建模）。",
+      "full 口径的社区投票为确定性伪投票流，仅用于验证权重机制，不代表真实投票历史。",
+      "OOS（2025-01 起）胜率回落到 ~55%、PF ~1.3–1.5；61.8% 是全区间数字。"
+    ],
+    "caveats_en": [
+      "Backtested and tuned on 1h BTCUSDT/ETHUSDT only; other intervals/symbols are unverified.",
+      "Zero fees, zero slippage, zero funding (not modelled).",
+      "The full-mode community vote series is a deterministic synthetic stream (mechanism check only), not real vote history.",
+      "Out-of-sample (from 2025-01) win rate drops to ~55% and PF to ~1.3-1.5; 61.8% is the full-period figure."
+    ]
+  },
+  "params": {
+    "use_vote": true,
+    "score_threshold": 0.55,
+    "vote_min_total": 3,
+    "regime_filter": true,
+    "regime_fast_ema": 50,
+    "regime_slow_ema": 200,
+    "breakout_lookback": 30,
+    "hold_bars_limit": 240,
+    "entry_cooldown_bars": 3,
+    "loss_streak_limit": 3,
+    "loss_pause_bars": 10,
+    "tp_atr_mult": 5,
+    "sl_atr_mult": 3,
+    "lock_trigger_atr": 1,
+    "lock_atr": 0.5,
+    "time_profit_bars": 36,
+    "trail_atr_mult": 0,
+    "exit_on_flip": false,
+    "atr_period": 14,
+    "momentum_min_bar": 12,
+    "trend_min_bars": 30,
+    "volume_min_bars": 20,
+    "weights": {
+      "m0": 0.32,
+      "basis": 0.22,
+      "trend": 0.18,
+      "vote": 0.2,
+      "volume": 0.08
+    },
+    "momentum_weights": [
+      0.35,
+      0.3,
+      0.2,
+      0.15
+    ],
+    "momentum_epsilon": 0.0003,
+    "momentum_min_abs": 0.25,
+    "trend_slope_weight": 0.5,
+    "basis_z_divisor": 2.2
+  },
+  "factors": [
+    {
+      "key": "m0",
+      "weight": 0.32,
+      "native_weight": 0.4,
+      "name_zh": "多窗口动量投票",
+      "name_en": "Multi-horizon momentum",
+      "window_weights": [
+        0.35,
+        0.3,
+        0.2,
+        0.15
+      ],
+      "windows": [
+        1,
+        3,
+        6,
+        12
+      ]
+    },
+    {
+      "key": "basis",
+      "weight": 0.22,
+      "native_weight": 0.275,
+      "name_zh": "期货基差 z（反向）",
+      "name_en": "Futures basis z (contrarian)"
+    },
+    {
+      "key": "trend",
+      "weight": 0.18,
+      "native_weight": 0.225,
+      "name_zh": "EMA + ATR 趋势",
+      "name_en": "EMA + ATR trend"
+    },
+    {
+      "key": "vote",
+      "weight": 0.2,
+      "native_weight": 0,
+      "name_zh": "社区投票净方向",
+      "name_en": "Community vote net direction"
+    },
+    {
+      "key": "volume",
+      "weight": 0.08,
+      "native_weight": 0.1,
+      "name_zh": "量能偏离",
+      "name_en": "Volume deviation"
+    }
+  ],
+  "rules": {
+    "side": "long_only",
+    "entry": {
+      "score_threshold": 0.55,
+      "regime_filter": {
+        "enabled": true,
+        "fast_ema": 50,
+        "slow_ema": 200,
+        "rule": "close > EMA(slow) && EMA(fast) > EMA(slow)"
+      },
+      "breakout_lookback": 30,
+      "rule_breakout": "close >= max(high[i-N .. i-1])",
+      "entry_cooldown_bars": 3,
+      "loss_streak_limit": 3,
+      "loss_pause_bars": 10
+    },
+    "exit": {
+      "order": [
+        "tp",
+        "sl",
+        "profit_time",
+        "trail",
+        "flip",
+        "timeout"
+      ],
+      "tp_atr_mult": 5,
+      "sl_atr_mult": 3,
+      "lock": {
+        "enabled": true,
+        "trigger_atr": 1,
+        "lock_atr": 0.5,
+        "rule": "max_close >= entry + trigger_atr*ATR -> stop = entry + lock_atr*ATR（只升不降，exit_reason 仍为 sl）",
+        "exit_reason": "sl"
+      },
+      "time_profit_bars": 36,
+      "rule_time_profit": "held >= N bars && close > entry -> close at bar close (exit_reason=profit_time)",
+      "trail_atr_mult": 0,
+      "exit_on_flip": false,
+      "hold_bars_limit": 240
+    },
+    "sizing": {
+      "unit": "R",
+      "definition": "1R = entry-time 1xATR14",
+      "atr_period": 14
+    }
+  },
+  "exit_reasons": [
+    "tp",
+    "sl",
+    "trail",
+    "profit_time",
+    "flip",
+    "timeout"
+  ],
+  "dataset": {
+    "symbols": [
+      "BTCUSDT",
+      "ETHUSDT"
+    ],
+    "interval": "1h",
+    "from": "2022-01-01",
+    "to": "2026-11-30",
+    "bars": 43079,
+    "source": "Binance data.binance.vision monthly 1h klines (spot + USD-M futures)",
+    "fee": "zero fees / zero slippage / zero funding (not modelled)"
+  },
+  "gates": [
+    {
+      "key": "trades",
+      "label_zh": "交易笔数",
+      "label_en": "Trades",
+      "rule": "trades >= 100"
+    },
+    {
+      "key": "expectancy",
+      "label_zh": "期望值",
+      "label_en": "Expectancy",
+      "rule": "expectancy_r > 0.1"
+    },
+    {
+      "key": "win_rate",
+      "label_zh": "胜率余量",
+      "label_en": "Win-rate margin",
+      "rule": "win_rate >= breakeven + 5pp"
+    },
+    {
+      "key": "profit_factor",
+      "label_zh": "盈利因子",
+      "label_en": "Profit factor",
+      "rule": "profit_factor > 1.5"
+    },
+    {
+      "key": "recovery",
+      "label_zh": "回收比",
+      "label_en": "Recovery",
+      "rule": "net_r / max_dd_r > 2"
+    }
+  ],
+  "backtest_runs": [
+    {
+      "symbol": "BTCUSDT",
+      "mode": "native",
+      "segment": "full",
+      "bars": 43079,
+      "trades": 259,
+      "wins": 160,
+      "losses": 99,
+      "win_rate": 0.6178,
+      "avg_win_r": 2.7978,
+      "avg_loss_r": 2.5975,
+      "breakeven_wr": 0.4814,
+      "wr_margin_pp": 13.64,
+      "expectancy_r": 0.7355,
+      "profit_factor": 1.7408,
+      "net_r": 190.4915,
+      "max_dd_r": 20.9377,
+      "recovery": 9.1,
+      "max_loss_streak": 3,
+      "blocked": 7404,
+      "gates": {
+        "trades": true,
+        "expectancy": true,
+        "win_rate": true,
+        "profit_factor": true,
+        "recovery": true
+      },
+      "all_gates": true
+    },
+    {
+      "symbol": "BTCUSDT",
+      "mode": "full",
+      "segment": "full",
+      "bars": 43079,
+      "trades": 263,
+      "wins": 163,
+      "losses": 100,
+      "win_rate": 0.6198,
+      "avg_win_r": 2.6918,
+      "avg_loss_r": 2.6203,
+      "breakeven_wr": 0.4933,
+      "wr_margin_pp": 12.65,
+      "expectancy_r": 0.672,
+      "profit_factor": 1.6745,
+      "net_r": 176.7283,
+      "max_dd_r": 20.9377,
+      "recovery": 8.44,
+      "max_loss_streak": 3,
+      "blocked": 6008,
+      "gates": {
+        "trades": true,
+        "expectancy": true,
+        "win_rate": true,
+        "profit_factor": true,
+        "recovery": true
+      },
+      "all_gates": true
+    },
+    {
+      "symbol": "BTCUSDT",
+      "mode": "native",
+      "segment": "is",
+      "bars": 26303,
+      "trades": 154,
+      "wins": 100,
+      "losses": 54,
+      "win_rate": 0.6494,
+      "avg_win_r": 2.8285,
+      "avg_loss_r": 2.5317,
+      "breakeven_wr": 0.4723,
+      "wr_margin_pp": 17.71,
+      "expectancy_r": 0.9489,
+      "profit_factor": 2.0689,
+      "net_r": 146.1331,
+      "max_dd_r": 20.9377,
+      "recovery": 6.98,
+      "max_loss_streak": 3,
+      "blocked": 4584,
+      "gates": {
+        "trades": true,
+        "expectancy": true,
+        "win_rate": true,
+        "profit_factor": true,
+        "recovery": true
+      },
+      "all_gates": true
+    },
+    {
+      "symbol": "BTCUSDT",
+      "mode": "full",
+      "segment": "is",
+      "bars": 26303,
+      "trades": 158,
+      "wins": 101,
+      "losses": 57,
+      "win_rate": 0.6392,
+      "avg_win_r": 2.7292,
+      "avg_loss_r": 2.5485,
+      "breakeven_wr": 0.4829,
+      "wr_margin_pp": 15.63,
+      "expectancy_r": 0.8252,
+      "profit_factor": 1.8976,
+      "net_r": 130.3818,
+      "max_dd_r": 20.9377,
+      "recovery": 6.23,
+      "max_loss_streak": 3,
+      "blocked": 3740,
+      "gates": {
+        "trades": true,
+        "expectancy": true,
+        "win_rate": true,
+        "profit_factor": true,
+        "recovery": true
+      },
+      "all_gates": true
+    },
+    {
+      "symbol": "BTCUSDT",
+      "mode": "native",
+      "segment": "oos",
+      "bars": 16776,
+      "trades": 103,
+      "wins": 58,
+      "losses": 45,
+      "win_rate": 0.5631,
+      "avg_win_r": 2.7361,
+      "avg_loss_r": 2.6764,
+      "breakeven_wr": 0.4945,
+      "wr_margin_pp": 6.86,
+      "expectancy_r": 0.3714,
+      "profit_factor": 1.3177,
+      "net_r": 38.2577,
+      "max_dd_r": 16.682,
+      "recovery": 2.29,
+      "max_loss_streak": 3,
+      "blocked": 2815,
+      "gates": {
+        "trades": true,
+        "expectancy": true,
+        "win_rate": true,
+        "profit_factor": false,
+        "recovery": true
+      },
+      "all_gates": false
+    },
+    {
+      "symbol": "BTCUSDT",
+      "mode": "full",
+      "segment": "oos",
+      "bars": 16776,
+      "trades": 104,
+      "wins": 58,
+      "losses": 46,
+      "win_rate": 0.5577,
+      "avg_win_r": 2.7148,
+      "avg_loss_r": 2.7891,
+      "breakeven_wr": 0.5067,
+      "wr_margin_pp": 5.1,
+      "expectancy_r": 0.2804,
+      "profit_factor": 1.2273,
+      "net_r": 29.1597,
+      "max_dd_r": 17.4232,
+      "recovery": 1.67,
+      "max_loss_streak": 3,
+      "blocked": 2254,
+      "gates": {
+        "trades": true,
+        "expectancy": true,
+        "win_rate": true,
+        "profit_factor": false,
+        "recovery": false
+      },
+      "all_gates": false
+    },
+    {
+      "symbol": "ETHUSDT",
+      "mode": "native",
+      "segment": "full",
+      "bars": 43079,
+      "trades": 255,
+      "wins": 159,
+      "losses": 96,
+      "win_rate": 0.6235,
+      "avg_win_r": 2.8121,
+      "avg_loss_r": 2.8107,
+      "breakeven_wr": 0.4999,
+      "wr_margin_pp": 12.36,
+      "expectancy_r": 0.6953,
+      "profit_factor": 1.657,
+      "net_r": 177.2903,
+      "max_dd_r": 24.7554,
+      "recovery": 7.16,
+      "max_loss_streak": 3,
+      "blocked": 7140,
+      "gates": {
+        "trades": true,
+        "expectancy": true,
+        "win_rate": true,
+        "profit_factor": true,
+        "recovery": true
+      },
+      "all_gates": true
+    },
+    {
+      "symbol": "ETHUSDT",
+      "mode": "full",
+      "segment": "full",
+      "bars": 43079,
+      "trades": 264,
+      "wins": 159,
+      "losses": 105,
+      "win_rate": 0.6023,
+      "avg_win_r": 2.8397,
+      "avg_loss_r": 2.6799,
+      "breakeven_wr": 0.4855,
+      "wr_margin_pp": 11.68,
+      "expectancy_r": 0.6444,
+      "profit_factor": 1.6046,
+      "net_r": 170.1268,
+      "max_dd_r": 23.3596,
+      "recovery": 7.28,
+      "max_loss_streak": 3,
+      "blocked": 6173,
+      "gates": {
+        "trades": true,
+        "expectancy": true,
+        "win_rate": true,
+        "profit_factor": true,
+        "recovery": true
+      },
+      "all_gates": true
+    },
+    {
+      "symbol": "ETHUSDT",
+      "mode": "native",
+      "segment": "is",
+      "bars": 26303,
+      "trades": 154,
+      "wins": 104,
+      "losses": 50,
+      "win_rate": 0.6753,
+      "avg_win_r": 2.5085,
+      "avg_loss_r": 2.8662,
+      "breakeven_wr": 0.5333,
+      "wr_margin_pp": 14.2,
+      "expectancy_r": 0.7635,
+      "profit_factor": 1.8204,
+      "net_r": 117.5714,
+      "max_dd_r": 17.9565,
+      "recovery": 6.55,
+      "max_loss_streak": 3,
+      "blocked": 4346,
+      "gates": {
+        "trades": true,
+        "expectancy": true,
+        "win_rate": true,
+        "profit_factor": true,
+        "recovery": true
+      },
+      "all_gates": true
+    },
+    {
+      "symbol": "ETHUSDT",
+      "mode": "full",
+      "segment": "is",
+      "bars": 26303,
+      "trades": 162,
+      "wins": 102,
+      "losses": 60,
+      "win_rate": 0.6296,
+      "avg_win_r": 2.6372,
+      "avg_loss_r": 2.6592,
+      "breakeven_wr": 0.5021,
+      "wr_margin_pp": 12.75,
+      "expectancy_r": 0.6756,
+      "profit_factor": 1.686,
+      "net_r": 109.446,
+      "max_dd_r": 15.1583,
+      "recovery": 7.22,
+      "max_loss_streak": 3,
+      "blocked": 3762,
+      "gates": {
+        "trades": true,
+        "expectancy": true,
+        "win_rate": true,
+        "profit_factor": true,
+        "recovery": true
+      },
+      "all_gates": true
+    },
+    {
+      "symbol": "ETHUSDT",
+      "mode": "native",
+      "segment": "oos",
+      "bars": 16776,
+      "trades": 99,
+      "wins": 54,
+      "losses": 45,
+      "win_rate": 0.5455,
+      "avg_win_r": 3.3984,
+      "avg_loss_r": 2.695,
+      "breakeven_wr": 0.4423,
+      "wr_margin_pp": 10.32,
+      "expectancy_r": 0.6287,
+      "profit_factor": 1.5132,
+      "net_r": 62.2404,
+      "max_dd_r": 24.7554,
+      "recovery": 2.51,
+      "max_loss_streak": 3,
+      "blocked": 2796,
+      "gates": {
+        "trades": false,
+        "expectancy": true,
+        "win_rate": true,
+        "profit_factor": true,
+        "recovery": true
+      },
+      "all_gates": false
+    },
+    {
+      "symbol": "ETHUSDT",
+      "mode": "full",
+      "segment": "oos",
+      "bars": 16776,
+      "trades": 97,
+      "wins": 56,
+      "losses": 41,
+      "win_rate": 0.5773,
+      "avg_win_r": 3.1944,
+      "avg_loss_r": 2.8258,
+      "breakeven_wr": 0.4694,
+      "wr_margin_pp": 10.79,
+      "expectancy_r": 0.6498,
+      "profit_factor": 1.544,
+      "net_r": 63.0296,
+      "max_dd_r": 19.7603,
+      "recovery": 3.19,
+      "max_loss_streak": 3,
+      "blocked": 2417,
+      "gates": {
+        "trades": false,
+        "expectancy": true,
+        "win_rate": true,
+        "profit_factor": true,
+        "recovery": true
+      },
+      "all_gates": false
+    }
+  ],
+  "links": {
+    "repo": "https://github.com/0xfits/sign",
+    "changelog": "https://github.com/0xfits/sign/blob/main/CHANGELOG.md"
+  },
+  "generated_at": "2026-12-21T00:33:02.925Z"
+}

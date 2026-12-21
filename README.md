@@ -142,6 +142,24 @@ node scripts/backtest.mjs --spot btc_spot.json --futures btc_futures.json --mode
 - **full 版的历史投票不存在**（生产 `v2_sign_vote_agg` 仅个位数行）→ 脚本内 `synthesizeVotes` 用确定性伪投票流（追涨杀跌 + 噪声），仅验证 vote 权重机制，**不代表真实社区效果**。
 - 手续费/滑点/资金费率 = 0（未建模）。
 
+## 公网元数据 `strategy.json`（jinli 前端直接读，后端不参与）
+
+仓库根目录的 `strategy.json` 是给下游展示用的**机器可读策略元数据**（入库、随包发布）：
+
+- 内容：`version`（= package.json 版本）、`strategy`（胜率型 / 目标胜率 0.618 / 测试适用范围 / 注意事项）、`params`（当前 `DEFAULT_PARAMS`）、`factors`（五因子 + full 权重与 native 权重）、`rules`（入场/出场顺序/锁盈/时间获利/冷却…）、`exit_reasons`、`dataset`、`gates`、`backtest_runs`（BTC+ETH × native/full × 全区间·IS·OOS 共 12 组，含五门槛判定）、`links`。
+- 公网地址（jsDelivr，CORS `*`，免鉴权，**读最新 = @main**）：
+
+  ```
+  https://cdn.jsdelivr.net/gh/0xfits/sign@main/strategy.json
+  ```
+
+  锁定版本用 `@v0.4.0`（不可变缓存）；`raw.githubusercontent.com` 在国内常不可达，不作主通道。
+
+- 生成：`npm run build && npm run strategy:meta`（需要 `data/`，用 `node scripts/fetch-data.mjs` 下载；`data/` 不进 git）。**改默认参数 / 换策略后必须重跑并提交 `strategy.json`** —— `test/strategy-meta.test.mjs` 断言 `strategy.json.version === package.json.version`、`params === DEFAULT_PARAMS`、12 组回测自洽。
+- 发布后刷新 CDN：`npm run strategy:purge`（调 `purge.jsdelivr.net`；分支缓存最长 12h）。
+- 也可按包读：`require('@0xfits/sign/strategy.json')`（`exports` 已暴露 `./strategy.json`）。
+- 与 jinli 的同步方式：jinli 前端运行时 `fetch` 上述 URL → 渲染版本徽章 / 口径说明 / 因子权重 / 官方回测；**后端零改动**。版本滞后窗口（sign 已发新版而 jinli 依赖 pin 未换）由页面小字注明「线上信号引擎以依赖版本为准」。
+
 ## 与 jinli 的分工
 
 | 归属 | 职责 |
@@ -157,10 +175,12 @@ jinli 通过 `npm i github:0xfits/sign#<tag>` 引入本库（`import { computeJi
 ```bash
 npm install
 npm run build   # tsc -p tsconfig.json → dist/（index.js + index.d.ts）
-npm test        # node --test test/*.test.mjs（strategy 24 用例 + smoke 3 用例）
+npm test        # node --test test/*.test.mjs（strategy + smoke + strategy-meta，36 用例）
+npm run strategy:meta    # 重生成 strategy.json（需 data/）
+npm run strategy:purge   # push 后刷新 jsDelivr @main 缓存
 ```
 
-当前状态：v0.4.0 —— 策略 v3 口径（胜率型：锁盈止损 + 时间获利出场），29 个单测全绿。
+当前状态：v0.4.0 —— 策略 v3 口径（胜率型：锁盈止损 + 时间获利出场），36 个单测全绿。
 
 **v3 回测（BTCUSDT 1h 2022-01..2026-11，native 无投票）**：259 笔，胜率 **61.78%**（BE 48.14%，+13.64pp），期望 0.7355R，PF 1.74，net/maxDD 9.10 → 五门槛全过；full（伪投票）263 笔，胜率 61.98%，PF 1.67，recov 8.44 → 全过。ETHUSDT：native 255 笔，胜率 62.35%，PF 1.66，recov 7.16 → 全过。
 （胜率来自锁盈止损把一部分原本的亏损单变成 +0.5R 小赢 + 36 根时间获利出场；分段表现见 CHANGELOG 0.4.0 的 IS/OOS 表）
