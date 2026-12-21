@@ -106,6 +106,29 @@ test('backtest_runs：12 组（2 币 × 2 口径 × 3 段），全区间 native 
   }
 });
 
+test('风险/效率指标：sharpe/sortino/calmar/exposure/payoff/kelly… 齐全且与收益指标自洽', () => {
+  const need = ['sharpe', 'sortino', 'calmar', 'trade_sharpe', 'trade_return_sd', 'exposure_pct', 'trades_per_year',
+    'avg_hold_bars', 'median_hold_bars', 'max_hold_bars', 'payoff_ratio', 'kelly_pct', 'best_trade_r', 'worst_trade_r', 'max_dd_duration_days'];
+  for (const r of meta.backtest_runs) {
+    for (const k of need) assert.equal(typeof r[k], 'number', `${r.symbol}/${r.mode}/${r.segment} 缺 ${k}`);
+    assert.ok(r.sharpe > 0 && r.sortino > 0, '全区间/分段年化 sharpe、sortino 应为正');
+    assert.ok(r.exposure_pct > 0 && r.exposure_pct < 100);
+    assert.ok(r.trades_per_year > 0);
+    assert.ok(r.avg_hold_bars >= 1 && r.median_hold_bars >= 1 && r.max_hold_bars >= r.avg_hold_bars * 0.5);
+    assert.ok(Math.abs(r.calmar - r.recovery) < 0.011, 'calmar 应等于 recovery（net_r/max_dd_r）');
+    assert.ok(Math.abs(r.payoff_ratio - r.avg_win_r / r.avg_loss_r) < 0.011, 'payoff = avg_win/|avg_loss|');
+    assert.ok(r.worst_trade_r < 0 && r.best_trade_r > 0);
+    assert.ok(r.kelly_pct >= 0 && r.kelly_pct < 1);
+  }
+  // 主口径具体数字（BTC native 全区间）与回测记录一致
+  const btc = meta.backtest_runs.find((r) => r.symbol === 'BTCUSDT' && r.mode === 'native' && r.segment === 'full');
+  assert.ok(Math.abs(btc.sharpe - 1.43) < 0.05, `BTC native 全区间 sharpe ≈ 1.43，实际 ${btc.sharpe}`);
+  assert.ok(Math.abs(btc.sortino - 2.77) < 0.1);
+  // 指标口径说明
+  const defKeys = meta.metric_defs.map((d) => d.key);
+  for (const k of ['sharpe', 'sortino', 'calmar', 'exposure_pct', 'payoff_ratio', 'kelly_pct']) assert.ok(defKeys.includes(k), `metric_defs 缺 ${k}`);
+});
+
 test('package.json 暴露 ./strategy.json 子路径（前端 / npm 可直接读）', () => {
   assert.equal(pkg.exports['./strategy.json'], './strategy.json');
   assert.ok(pkg.files.includes('strategy.json'));

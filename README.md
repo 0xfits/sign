@@ -158,7 +158,7 @@ node scripts/backtest.mjs --spot btc_spot.json --futures btc_futures.json --mode
 
 仓库根目录的 `strategy.json` 是给下游展示用的**机器可读策略元数据**（入库、随包发布）：
 
-- 内容：`version`（= package.json 版本）、`strategy`（胜率型 / 目标胜率 0.618 / **`brief` 一段话策略思路 ≤280 字符·≤140 汉字，给其它 AI 学习** / 测试适用范围 / 注意事项）、`variants`（native / full 两套口径的名称、use_vote、权重、说明）、`default_variant`、`params`（当前 `DEFAULT_PARAMS`）、`factors`（五因子 + full 权重与 native 权重）、`rules`（入场/出场顺序/锁盈/时间获利/冷却…）、`exit_reasons`、`dataset`、`gates`、`backtest_runs`（BTC+ETH × native/full × 全区间·IS·OOS 共 12 组，含五门槛判定）、`links`。
+- 内容：`version`（= package.json 版本）、`strategy`（胜率型 / 目标胜率 0.618 / **`brief` 一段话策略思路 ≤280 字符·≤140 汉字，给其它 AI 学习** / 测试适用范围 / 注意事项）、`variants`（native / full 两套口径的名称、use_vote、权重、说明）、`default_variant`、`params`（当前 `DEFAULT_PARAMS`）、`factors`（五因子 + full 权重与 native 权重）、`rules`（入场/出场顺序/锁盈/时间获利/冷却…）、`exit_reasons`、`dataset`、`gates`、`metric_defs`（风险指标口径说明）、`backtest_runs`（BTC+ETH × native/full × 全区间·IS·OOS 共 12 组：收益五门槛 + 风险/效率指标 `sharpe`/`sortino`/`calmar`/`trade_sharpe`/`trade_return_sd`/`exposure_pct`/`trades_per_year`/`avg|median|max_hold_bars`/`payoff_ratio`/`kelly_pct`/`best_trade_r`/`worst_trade_r`/`max_dd_duration_days`）、`links`。
 - 公网地址（jsDelivr，CORS `*`，免鉴权，**读最新 = @main**）：
 
   ```
@@ -231,7 +231,7 @@ npm run strategy:meta    # 重生成 strategy.json（需 data/）
 npm run strategy:purge   # push 后刷新 jsDelivr @main 缓存
 ```
 
-当前状态：v0.4.2 —— 策略 v3 口径（胜率型：锁盈止损 + 时间获利出场）不变；输出带 `variant`（native/full）+ `actions`，新增 `computeJinliVariants` 一次出两套口径；46 个单测全绿。
+当前状态：v0.4.3 —— 策略 v3 口径（胜率型：锁盈止损 + 时间获利出场）不变；输出带 `variant`（native/full）+ `actions` + `computeJinliVariants`；`strategy.json` 增风险指标（BTC native 夏普 1.43 / 索提诺 2.77 / Calmar 9.10）；47 个单测全绿。
 
 **v3 回测（BTCUSDT 1h 2022-01..2026-11，native 无投票）**：259 笔，胜率 **61.78%**（BE 48.14%，+13.64pp），期望 0.7355R，PF 1.74，net/maxDD 9.10 → 五门槛全过；full（伪投票）263 笔，胜率 61.98%，PF 1.67，recov 8.44 → 全过。ETHUSDT：native 255 笔，胜率 62.35%，PF 1.66，recov 7.16 → 全过。
 （胜率来自锁盈止损把一部分原本的亏损单变成 +0.5R 小赢 + 36 根时间获利出场；分段表现见 CHANGELOG 0.4.0 的 IS/OOS 表）

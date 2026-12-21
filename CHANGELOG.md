@@ -1,3 +1,12 @@
+## 0.4.3 (2026-12-21) —— strategy.json 增加风险/效率指标（夏普 / 索提诺 / Calmar / 暴露度 …）
+
+策略口径与回测收益数字**完全不变**（仍 v3 胜率型）。只给 `strategy.json` 的 12 组 `backtest_runs` 补风险/效率指标 + 口径说明：
+
+- 每组新增：`sharpe`（**年化夏普：日已实现 R 收益序列，平仓日归集、无交易日=0、365 天/年**）、`sortino`（年化索提诺）、`calmar`（= `recovery` = net_r/max_dd_r）、`trade_sharpe`（逐笔 mean/std，未年化）、`trade_return_sd`、`exposure_pct`（持仓根数占比）、`trades_per_year`、`avg_hold_bars` / `median_hold_bars` / `max_hold_bars`、`payoff_ratio`（avg_win/|avg_loss|）、`kelly_pct`（wr − (1−wr)/payoff，下限 0）、`best_trade_r` / `worst_trade_r`、`max_dd_duration_days`（成交级权益前高→收复）。
+- 新增顶层 `metric_defs`：每个指标的中/英口径说明。
+- 主要数值（全区间 native）：BTC 259 笔 / **sharpe 1.43 / sortino 2.77 / calmar 9.10** / 暴露 11.98% / 52.7 笔每年 / 持仓中位 17 根 / payoff 1.08 / kelly 26.3% / 最大回撤持续 296 天；ETH 255 笔 / sharpe 1.32 / sortino 2.59 / calmar 7.16。full：BTC sharpe 1.33 / sortino 2.51；ETH 1.27 / 2.50。分段数字同在 `backtest_runs` 里（OOS sharpe 明显更低，如实呈现）。
+- 测试：`strategy-meta` 增指标自洽用例（calmar≡recovery、payoff=avg_win/|avg_loss|、exposure∈(0,100) 等）；46 → **47 用例全绿**。
+
 ## 0.4.2 (2026-12-21) —— 输出标注口径 `variant`（native / full）+ `computeJinliVariants`
 
 策略口径与回测结果**完全不变**（仍 v3 胜率型：BTC native 259 笔 / 61.78% / PF 1.74）。为下游把两种口径分两屏（用户切换）而加：

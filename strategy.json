@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "package": "@0xfits/sign",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "strategy": {
     "id": "v3-winrate",
     "name_zh": "策略 v3 · 胜率型（目标胜率 61.8%）",
@@ -250,6 +250,73 @@
       "rule": "net_r / max_dd_r > 2"
     }
   ],
+  "metric_defs": [
+    {
+      "key": "sharpe",
+      "zh": "年化夏普：日已实现 R 收益序列（平仓日归集、无交易日=0、365 天/年）均值÷标准差×√365",
+      "en": "Annualized Sharpe of daily realized-R returns (by exit day, zero on flat days, 365 d/y)"
+    },
+    {
+      "key": "sortino",
+      "zh": "年化索提诺：同上，分母换成下行偏差 √mean(min(r,0)²)",
+      "en": "Annualized Sortino, same series, downside deviation √mean(min(r,0)^2)"
+    },
+    {
+      "key": "calmar",
+      "zh": "净收益 R ÷ 最大回撤 R（= recovery）",
+      "en": "net_r / max_dd_r (same as recovery)"
+    },
+    {
+      "key": "trade_sharpe",
+      "zh": "逐笔 R 收益的 mean÷std（未年化）",
+      "en": "Per-trade mean/std of return_r (not annualized)"
+    },
+    {
+      "key": "trade_return_sd",
+      "zh": "逐笔 R 收益标准差",
+      "en": "Std-dev of per-trade return_r"
+    },
+    {
+      "key": "exposure_pct",
+      "zh": "持仓时间占比：持仓 K 线根数 ÷ 总根数",
+      "en": "Share of bars spent in a position"
+    },
+    {
+      "key": "trades_per_year",
+      "zh": "年均成交笔数（按数据跨度年数）",
+      "en": "Trades per year (over data span)"
+    },
+    {
+      "key": "avg/median/max_hold_bars",
+      "zh": "持仓 K 线根数：均值 / 中位 / 最长",
+      "en": "Holding time in bars: mean / median / max"
+    },
+    {
+      "key": "payoff_ratio",
+      "zh": "avg_win_r ÷ |avg_loss_r|",
+      "en": "avg_win_r / |avg_loss_r|"
+    },
+    {
+      "key": "kelly_pct",
+      "zh": "凯利比例 = win_rate − (1−win_rate)/payoff_ratio（下限 0，未计费用）",
+      "en": "Kelly fraction = wr - (1-wr)/payoff (floored at 0, no fees)"
+    },
+    {
+      "key": "best_trade_r",
+      "zh": "单笔最大盈利（R）",
+      "en": "Best single trade (R)"
+    },
+    {
+      "key": "worst_trade_r",
+      "zh": "单笔最大亏损（R）",
+      "en": "Worst single trade (R)"
+    },
+    {
+      "key": "max_dd_duration_days",
+      "zh": "最长回撤持续：成交级权益曲线「前高→收复」的天数",
+      "en": "Longest drawdown duration (peak to recovery, days, trade-close equity)"
+    }
+  ],
   "backtest_runs": [
     {
       "symbol": "BTCUSDT",
@@ -278,7 +345,22 @@
         "profit_factor": true,
         "recovery": true
       },
-      "all_gates": true
+      "all_gates": true,
+      "sharpe": 1.43,
+      "sortino": 2.77,
+      "calmar": 9.1,
+      "trade_sharpe": 0.2,
+      "trade_return_sd": 3.64,
+      "exposure_pct": 11.98,
+      "trades_per_year": 52.67,
+      "avg_hold_bars": 19.92,
+      "median_hold_bars": 17,
+      "max_hold_bars": 75,
+      "payoff_ratio": 1.08,
+      "kelly_pct": 0.263,
+      "best_trade_r": 15.66,
+      "worst_trade_r": -9.11,
+      "max_dd_duration_days": 296
     },
     {
       "symbol": "BTCUSDT",
@@ -307,7 +389,22 @@
         "profit_factor": true,
         "recovery": true
       },
-      "all_gates": true
+      "all_gates": true,
+      "sharpe": 1.33,
+      "sortino": 2.51,
+      "calmar": 8.44,
+      "trade_sharpe": 0.19,
+      "trade_return_sd": 3.61,
+      "exposure_pct": 12.19,
+      "trades_per_year": 53.48,
+      "avg_hold_bars": 19.97,
+      "median_hold_bars": 17,
+      "max_hold_bars": 75,
+      "payoff_ratio": 1.03,
+      "kelly_pct": 0.2497,
+      "best_trade_r": 15.66,
+      "worst_trade_r": -9.11,
+      "max_dd_duration_days": 286
     },
     {
       "symbol": "BTCUSDT",
@@ -336,7 +433,22 @@
         "profit_factor": true,
         "recovery": true
       },
-      "all_gates": true
+      "all_gates": true,
+      "sharpe": 1.83,
+      "sortino": 3.63,
+      "calmar": 6.98,
+      "trade_sharpe": 0.26,
+      "trade_return_sd": 3.6,
+      "exposure_pct": 11.9,
+      "trades_per_year": 51.29,
+      "avg_hold_bars": 20.33,
+      "median_hold_bars": 17,
+      "max_hold_bars": 75,
+      "payoff_ratio": 1.12,
+      "kelly_pct": 0.3356,
+      "best_trade_r": 9.93,
+      "worst_trade_r": -9.11,
+      "max_dd_duration_days": 286
     },
     {
       "symbol": "BTCUSDT",
@@ -365,7 +477,22 @@
         "profit_factor": true,
         "recovery": true
       },
-      "all_gates": true
+      "all_gates": true,
+      "sharpe": 1.64,
+      "sortino": 3.09,
+      "calmar": 6.23,
+      "trade_sharpe": 0.23,
+      "trade_return_sd": 3.54,
+      "exposure_pct": 12.53,
+      "trades_per_year": 52.62,
+      "avg_hold_bars": 20.85,
+      "median_hold_bars": 17.5,
+      "max_hold_bars": 75,
+      "payoff_ratio": 1.07,
+      "kelly_pct": 0.3023,
+      "best_trade_r": 9.93,
+      "worst_trade_r": -9.11,
+      "max_dd_duration_days": 286
     },
     {
       "symbol": "BTCUSDT",
@@ -394,7 +521,22 @@
         "profit_factor": false,
         "recovery": true
       },
-      "all_gates": false
+      "all_gates": false,
+      "sharpe": 0.73,
+      "sortino": 1.35,
+      "calmar": 2.29,
+      "trade_sharpe": 0.1,
+      "trade_return_sd": 3.68,
+      "exposure_pct": 11.97,
+      "trades_per_year": 53.79,
+      "avg_hold_bars": 19.5,
+      "median_hold_bars": 16,
+      "max_hold_bars": 59,
+      "payoff_ratio": 1.02,
+      "kelly_pct": 0.1357,
+      "best_trade_r": 15.66,
+      "worst_trade_r": -4.31,
+      "max_dd_duration_days": 296
     },
     {
       "symbol": "BTCUSDT",
@@ -423,7 +565,22 @@
         "profit_factor": false,
         "recovery": false
       },
-      "all_gates": false
+      "all_gates": false,
+      "sharpe": 0.55,
+      "sortino": 0.99,
+      "calmar": 1.67,
+      "trade_sharpe": 0.08,
+      "trade_return_sd": 3.74,
+      "exposure_pct": 11.95,
+      "trades_per_year": 54.31,
+      "avg_hold_bars": 19.28,
+      "median_hold_bars": 16.5,
+      "max_hold_bars": 58,
+      "payoff_ratio": 0.97,
+      "kelly_pct": 0.1033,
+      "best_trade_r": 15.66,
+      "worst_trade_r": -5.76,
+      "max_dd_duration_days": 316
     },
     {
       "symbol": "ETHUSDT",
@@ -452,7 +609,22 @@
         "profit_factor": true,
         "recovery": true
       },
-      "all_gates": true
+      "all_gates": true,
+      "sharpe": 1.32,
+      "sortino": 2.59,
+      "calmar": 7.16,
+      "trade_sharpe": 0.19,
+      "trade_return_sd": 3.68,
+      "exposure_pct": 12.7,
+      "trades_per_year": 51.85,
+      "avg_hold_bars": 21.46,
+      "median_hold_bars": 18,
+      "max_hold_bars": 90,
+      "payoff_ratio": 1,
+      "kelly_pct": 0.2472,
+      "best_trade_r": 18.07,
+      "worst_trade_r": -5.55,
+      "max_dd_duration_days": 226
     },
     {
       "symbol": "ETHUSDT",
@@ -481,7 +653,22 @@
         "profit_factor": true,
         "recovery": true
       },
-      "all_gates": true
+      "all_gates": true,
+      "sharpe": 1.27,
+      "sortino": 2.5,
+      "calmar": 7.28,
+      "trade_sharpe": 0.18,
+      "trade_return_sd": 3.63,
+      "exposure_pct": 12.76,
+      "trades_per_year": 53.68,
+      "avg_hold_bars": 20.81,
+      "median_hold_bars": 18,
+      "max_hold_bars": 90,
+      "payoff_ratio": 1.06,
+      "kelly_pct": 0.227,
+      "best_trade_r": 18.07,
+      "worst_trade_r": -5.55,
+      "max_dd_duration_days": 210
     },
     {
       "symbol": "ETHUSDT",
@@ -510,7 +697,22 @@
         "profit_factor": true,
         "recovery": true
       },
-      "all_gates": true
+      "all_gates": true,
+      "sharpe": 1.52,
+      "sortino": 2.98,
+      "calmar": 6.55,
+      "trade_sharpe": 0.22,
+      "trade_return_sd": 3.4,
+      "exposure_pct": 12.5,
+      "trades_per_year": 51.29,
+      "avg_hold_bars": 21.35,
+      "median_hold_bars": 19,
+      "max_hold_bars": 90,
+      "payoff_ratio": 0.88,
+      "kelly_pct": 0.3043,
+      "best_trade_r": 7.81,
+      "worst_trade_r": -5.55,
+      "max_dd_duration_days": 210
     },
     {
       "symbol": "ETHUSDT",
@@ -539,7 +741,22 @@
         "profit_factor": true,
         "recovery": true
       },
-      "all_gates": true
+      "all_gates": true,
+      "sharpe": 1.42,
+      "sortino": 2.76,
+      "calmar": 7.22,
+      "trade_sharpe": 0.2,
+      "trade_return_sd": 3.4,
+      "exposure_pct": 12.92,
+      "trades_per_year": 53.95,
+      "avg_hold_bars": 20.98,
+      "median_hold_bars": 18.5,
+      "max_hold_bars": 90,
+      "payoff_ratio": 0.99,
+      "kelly_pct": 0.2561,
+      "best_trade_r": 7.81,
+      "worst_trade_r": -5.55,
+      "max_dd_duration_days": 210
     },
     {
       "symbol": "ETHUSDT",
@@ -568,7 +785,22 @@
         "profit_factor": true,
         "recovery": true
       },
-      "all_gates": false
+      "all_gates": false,
+      "sharpe": 1.1,
+      "sortino": 2.24,
+      "calmar": 2.51,
+      "trade_sharpe": 0.15,
+      "trade_return_sd": 4.07,
+      "exposure_pct": 12.65,
+      "trades_per_year": 51.7,
+      "avg_hold_bars": 21.44,
+      "median_hold_bars": 17,
+      "max_hold_bars": 74,
+      "payoff_ratio": 1.26,
+      "kelly_pct": 0.1851,
+      "best_trade_r": 18.07,
+      "worst_trade_r": -5.43,
+      "max_dd_duration_days": 226
     },
     {
       "symbol": "ETHUSDT",
@@ -597,12 +829,27 @@
         "profit_factor": true,
         "recovery": true
       },
-      "all_gates": false
+      "all_gates": false,
+      "sharpe": 1.14,
+      "sortino": 2.3,
+      "calmar": 3.19,
+      "trade_sharpe": 0.16,
+      "trade_return_sd": 3.99,
+      "exposure_pct": 11.93,
+      "trades_per_year": 50.65,
+      "avg_hold_bars": 20.63,
+      "median_hold_bars": 18,
+      "max_hold_bars": 74,
+      "payoff_ratio": 1.13,
+      "kelly_pct": 0.2034,
+      "best_trade_r": 18.07,
+      "worst_trade_r": -5.43,
+      "max_dd_duration_days": 140
     }
   ],
   "links": {
     "repo": "https://github.com/0xfits/sign",
     "changelog": "https://github.com/0xfits/sign/blob/main/CHANGELOG.md"
   },
-  "generated_at": "2026-12-21T05:26:45.745Z"
+  "generated_at": "2026-12-21T10:30:43.380Z"
 }

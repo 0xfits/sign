@@ -82,6 +82,113 @@ const synthesizeVotes = (candles) => {
 const r4 = (x) => +Number(x).toFixed(4);
 const r2 = (x) => +Number(x).toFixed(2);
 
+const DAY = 86400_000;
+const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+const sd = (a) => {
+  if (a.length < 2) return 0;
+  const m = mean(a);
+  return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1));
+};
+const quantile = (a, q) => {
+  if (!a.length) return 0;
+  const s = [...a].sort((x, y) => x - y);
+  const pos = (s.length - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return s[lo] + (s[hi] - s[lo]) * (pos - lo);
+};
+
+/**
+ * 风险/效率指标（在 metricsOf 的收益类指标之外）：
+ *   sharpe / sortino：按**日已实现 R 收益**序列（平仓日归集，无交易日 = 0，365 天/年）年化
+ *   calmar = net_r / max_dd_r（同 recovery）；trade_sharpe = 逐笔 mean/std（未年化）
+ *   exposure_pct = 持仓 K 线根数 / 总根数；trades_per_year 按数据年数
+ *   payoff_ratio = avg_win_r / |avg_loss_r|；kelly_pct = wr − (1−wr)/payoff
+ *   max_dd_duration_days = 成交级权益曲线「前高 → 收复」最长天数
+ */
+const perfOf = (out, { barsTotal, firstT, lastT, barMs }) => {
+  const trades = out.trades;
+  const rets = trades.map((t) => t.return_r);
+  const s = out.stats;
+  if (!trades.length) {
+    return {
+      sharpe: 0, sortino: 0, calmar: 0, trade_sharpe: 0, trade_return_sd: 0,
+      exposure_pct: 0, trades_per_year: 0, avg_hold_bars: 0, median_hold_bars: 0, max_hold_bars: 0,
+      payoff_ratio: 0, kelly_pct: 0, best_trade_r: 0, worst_trade_r: 0, max_dd_duration_days: 0,
+    };
+  }
+  // 日已实现 R 序列
+  const byDay = new Map();
+  for (const t of trades) {
+    const d = Math.floor(t.exit_time / DAY);
+    byDay.set(d, (byDay.get(d) || 0) + t.return_r);
+  }
+  const d0 = Math.floor(firstT / DAY);
+  const d1 = Math.floor(lastT / DAY);
+  const daily = [];
+  for (let d = d0; d <= d1; d++) daily.push(byDay.get(d) || 0);
+  const dm = mean(daily);
+  const ds = sd(daily);
+  const downsideDev = Math.sqrt(daily.reduce((acc, x) => acc + (x < 0 ? x * x : 0), 0) / daily.length);
+  const sharpe = ds > 0 ? dm / ds * Math.sqrt(365) : 0;
+  const sortino = downsideDev > 0 ? dm / downsideDev * Math.sqrt(365) : 0;
+
+  const holdBars = trades.map((t) => Math.round((t.exit_time - t.entry_time) / barMs) + 1);
+  const avgWin = Math.abs(s.avg_win_unit);
+  const avgLoss = Math.abs(s.avg_loss_unit);
+  const payoff = avgLoss > 0 ? avgWin / avgLoss : 0;
+  const kelly = payoff > 0 ? Math.max(0, s.win_rate - (1 - s.win_rate) / payoff) : 0;
+  const years = lastT > firstT ? (lastT - firstT) / (365 * DAY) : 0;
+
+  // 最大回撤持续（成交级权益曲线：前高 → 收复前高）
+  let eq = 0; let pk = 0; let ddStart = null; let maxDDDur = 0;
+  for (const t of trades) {
+    eq += t.return_r;
+    if (eq >= pk) {
+      pk = eq;
+      if (ddStart !== null) { maxDDDur = Math.max(maxDDDur, t.exit_time - ddStart); ddStart = null; }
+    } else if (ddStart === null) {
+      ddStart = t.exit_time;
+    }
+  }
+  if (ddStart !== null) maxDDDur = Math.max(maxDDDur, trades[trades.length - 1].exit_time - ddStart);
+
+  return {
+    sharpe: r2(sharpe),
+    sortino: r2(sortino),
+    calmar: s.max_drawdown_unit > 0 ? r2(s.net_return_unit / s.max_drawdown_unit) : 0,
+    trade_sharpe: r2(sd(rets) > 0 ? mean(rets) / sd(rets) : 0),
+    trade_return_sd: r2(sd(rets)),
+    exposure_pct: r2(holdBars.reduce((a, b) => a + b, 0) / barsTotal * 100),
+    trades_per_year: r2(years > 0 ? trades.length / years : 0),
+    avg_hold_bars: r2(mean(holdBars)),
+    median_hold_bars: r2(quantile(holdBars, 0.5)),
+    max_hold_bars: Math.max(...holdBars),
+    payoff_ratio: r2(payoff),
+    kelly_pct: r4(kelly),
+    best_trade_r: r2(Math.max(...rets)),
+    worst_trade_r: r2(Math.min(...rets)),
+    max_dd_duration_days: Math.round(maxDDDur / DAY),
+  };
+};
+
+/** 指标口径说明（中/英），避免下游对 sharpe 等的计算方式各说各话 */
+const METRIC_DEFS = [
+  { key: 'sharpe', zh: '年化夏普：日已实现 R 收益序列（平仓日归集、无交易日=0、365 天/年）均值÷标准差×√365', en: 'Annualized Sharpe of daily realized-R returns (by exit day, zero on flat days, 365 d/y)' },
+  { key: 'sortino', zh: '年化索提诺：同上，分母换成下行偏差 √mean(min(r,0)²)', en: 'Annualized Sortino, same series, downside deviation √mean(min(r,0)^2)' },
+  { key: 'calmar', zh: '净收益 R ÷ 最大回撤 R（= recovery）', en: 'net_r / max_dd_r (same as recovery)' },
+  { key: 'trade_sharpe', zh: '逐笔 R 收益的 mean÷std（未年化）', en: 'Per-trade mean/std of return_r (not annualized)' },
+  { key: 'trade_return_sd', zh: '逐笔 R 收益标准差', en: 'Std-dev of per-trade return_r' },
+  { key: 'exposure_pct', zh: '持仓时间占比：持仓 K 线根数 ÷ 总根数', en: 'Share of bars spent in a position' },
+  { key: 'trades_per_year', zh: '年均成交笔数（按数据跨度年数）', en: 'Trades per year (over data span)' },
+  { key: 'avg/median/max_hold_bars', zh: '持仓 K 线根数：均值 / 中位 / 最长', en: 'Holding time in bars: mean / median / max' },
+  { key: 'payoff_ratio', zh: 'avg_win_r ÷ |avg_loss_r|', en: 'avg_win_r / |avg_loss_r|' },
+  { key: 'kelly_pct', zh: '凯利比例 = win_rate − (1−win_rate)/payoff_ratio（下限 0，未计费用）', en: 'Kelly fraction = wr - (1-wr)/payoff (floored at 0, no fees)' },
+  { key: 'best_trade_r', zh: '单笔最大盈利（R）', en: 'Best single trade (R)' },
+  { key: 'worst_trade_r', zh: '单笔最大亏损（R）', en: 'Worst single trade (R)' },
+  { key: 'max_dd_duration_days', zh: '最长回撤持续：成交级权益曲线「前高→收复」的天数', en: 'Longest drawdown duration (peak to recovery, days, trade-close equity)' },
+];
+
 const metricsOf = (out) => {
   const s = out.stats;
   const trades = s.total_trades;
@@ -229,7 +336,11 @@ for (const sym of SYMBOLS) {
       const input = { interval: '1h', candles: cs, futures: fut, now };
       if (mode === 'full') input.voteAggs = synthesizeVotes(cs);
       const out = computeJinliSignal(input, params);
-      runs.push({ symbol: sym, mode, segment: seg.id, bars: cs.length, ...metricsOf(out) });
+      runs.push({
+        symbol: sym, mode, segment: seg.id, bars: cs.length,
+        ...metricsOf(out),
+        ...perfOf(out, { barsTotal: cs.length, firstT: cs[0].t, lastT: cs[cs.length - 1].t, barMs: 3600_000 }),
+      });
     }
   }
 }
@@ -276,6 +387,7 @@ const meta = {
     fee: 'zero fees / zero slippage / zero funding (not modelled)',
   },
   gates: GATES,
+  metric_defs: METRIC_DEFS,
   backtest_runs: runs,
   links: {
     repo: 'https://github.com/0xfits/sign',
